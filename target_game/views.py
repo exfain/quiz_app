@@ -70,6 +70,7 @@ def page(request, room, role, nickname=None):
     if role not in {'host','participant','spectator'}:raise PermissionDenied
     response=render(request,'target_game/host.html' if role=='host' else 'target_game/play.html',{'session':step.session,'role':role,'nickname':nickname,
         'room':room,'started':run is not None,
+        'host_game_title': (step.title or TargetGame.objects.filter(room_code=room).values_list('title', flat=True).first() or 'Zielansage') if role == 'host' else '',
         'api_url':reverse('target_game:api',args=[code,room,role])})
     if role=='spectator':response['X-Frame-Options']='SAMEORIGIN'
     return response

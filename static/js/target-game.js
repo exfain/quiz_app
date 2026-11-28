@@ -30,30 +30,44 @@
       el('own-answers').replaceChildren();for(const a of own?.answers||[])text(el('own-answers'),'li',a.text);
     }
     if(role==='host'){
+      root.dataset.hostGameStatus=data.game_status;
       show('startGameBtn',data.game_status==='inactive');
+      el('startGameBtn').dataset.hostGameResume=String(data.game_status==='inactive');
+      show('setInactiveBtn',data.game_status==='active'&&!data.completed);
+      el('setInactiveBtn').disabled=busy;
       show('host-controls',data.game_status==='active'&&!data.completed);
       const select=el('task');if(!select.dataset.loaded){for(const task of data.tasks||[])select.add(new Option(task.question_text,task.id));select.dataset.loaded='true';}
       show('prepare',!data.completed&&(!r||r.phase==='published'));show('task',!data.completed&&(!r||r.phase==='published'));
-      show('start',phase==='nomination');show('publish',phase==='review');show('finish',phase==='published');
+      show('start',phase==='nomination');show('publish',phase==='review');show('finish',data.game_status==='active'&&!data.completed);
       el('start').disabled=busy||r?.target_count!==r?.team_count;
       for(const id of ['prepare','publish','finish'])el(id).disabled=busy;
       el('progress').textContent=`Antwortzeit: ${data.answer_seconds} Sekunden. `+(r?`${r.ready_count}/${r.team_count} bereit · ${r.target_count}/${r.team_count} Zielzahlen eingeloggt`:'');
       // Keep controls stable while polling: never swallow a mouse-down/click.
       const fingerprint=JSON.stringify([r?.id,r?.phase,r?.teams,busy]);
-      if(fingerprint!==hostFingerprint){hostFingerprint=fingerprint;el('corrections').replaceChildren();
-        for(const team of r?.teams||[]){const section=text(el('corrections'),'section','');
-          text(section,'h3',`${team.name} · Ziel ${team.target??'–'} · ${team.correct_count} unterschiedliche richtige Lösungen`);
-          for(const answer of team.answers){const line=text(section,'div',answer.text+' ');
-            const index=answer.override_index??answer.matched_index;text(line,'span',index===null?'Nicht erkannt':`Lösung: ${r.solutions[index]}`);
-            if(answer.corrected_at)text(line,'span',' · Hostkorrektur');
-            if(['answering','review'].includes(r.phase)){
-              const options=document.createElement('select');options.setAttribute('aria-label','Richtige Lösung für '+answer.text);
-              options.add(new Option('Lösung wählen',''));r.solutions.forEach((solution,i)=>options.add(new Option(solution,i)));line.append(options);
-              const button=text(line,'button','Als korrekt werten');button.dataset.answerId=answer.id;button.disabled=busy;
-              button.onclick=()=>{if(options.value!=='')command('correct',{answer_id:answer.id,solution_index:Number(options.value)});};
-            }
-          }
-        }
+      if(fingerprint!==hostFingerprint){hostFingerprint=fingerprint;
+        const drafts=new Map([...el('corrections').querySelectorAll('select[data-host-answer-id]')].map(n=>[n.dataset.hostAnswerId,n.value]));
+        HostResponseList.render(el('corrections'),(r?.teams||[]).map(team=>({
+          name:team.name,state:phase==='published'?team.achieved?'correct':'incorrect':team.answers.length?'submitted':'waiting',
+          answer:`${team.correct_count} richtig / Ziel ${team.target??'–'}`,points:phase==='published'?`${team.points} P.`:'',
+          details:team.answers.length?()=>{
+            const body=document.createElement('div'),seen=new Set();
+            for(const answer of team.answers){const line=text(body,'div','');line.className='host-response-detail';
+              const index=answer.override_index??answer.matched_index;
+              const duplicate=index!==null&&seen.has(index);if(index!==null)seen.add(index);
+              HostResponseList.status(line,index===null?'incorrect':duplicate?'submitted':'correct');text(line,'span',answer.text);
+              if(duplicate)text(line,'span','Bereits gezählt');
+              text(line,'span',index===null?'Nicht erkannt':`Lösung: ${r.solutions[index]}`);
+              if(answer.corrected_at)text(line,'span','Hostkorrektur');
+              if(['answering','review'].includes(r.phase)){
+                const options=document.createElement('select');options.dataset.hostAnswerId=answer.id;options.setAttribute('aria-label','Richtige Lösung für '+answer.text);
+                options.add(new Option('Lösung wählen',''));r.solutions.forEach((solution,i)=>options.add(new Option(solution,i)));
+                if(drafts.has(String(answer.id)))options.value=drafts.get(String(answer.id));line.append(options);
+                const button=text(line,'button','Als korrekt werten');button.dataset.answerId=answer.id;button.disabled=busy;
+                button.onclick=()=>{if(options.value!=='')command('correct',{answer_id:answer.id,solution_index:Number(options.value)});};
+              }
+            }return body;
+          }:null,
+        })));
       }
     }
     show('results',r?.phase==='published'||data.completed);el('result-rows').replaceChildren();el('totals').replaceChildren();
@@ -89,7 +103,9 @@
     window.adminGameMonitor={get isActive(){return started&&!state?.completed&&state?.game_status!=='inactive';},
       get isUnfinished(){return started&&!state?.completed;},endQuiz(){return command('abort');},setInactive(){return command('pause');}};
     el('prepare').onclick=()=>command('prepare',{task_id:Number(el('task').value),previous_round_id:state?.round?.id??null});
-    for(const action of ['start','publish','finish'])el(action).onclick=()=>command(action);
+    for(const action of ['start','publish'])el(action).onclick=()=>command(action);
+    el('setInactiveBtn').onclick=()=>command('pause');
+    el('finish').onclick=()=>{if(state?.round?.phase==='published')command('finish');else if(confirm('Spiel beenden?'))command('abort');};
   }
   if(role!=='participant')el('return').onclick=()=>location.assign(state.lobby_url);
   function tick(){const remaining=deadline?Math.max(0,Math.ceil((deadline-serverAt-(performance.now()-receivedAt))/1000)):0;el('timer').textContent=deadline?remaining+' Sekunden':'';

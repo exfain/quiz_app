@@ -6,8 +6,9 @@
 {% block page_title %}Estimation Quiz Monitor{% endblock %}
 {% block page_subtitle %}Real-time monitoring and control for your live estimation quiz session{% endblock %}
 
+{% block pre_navbar %}{% endblock %}
 {% block content %}
-<div class="estimation-monitor-content host-monitor-content">
+<div class="estimation-monitor-content host-monitor-content" data-host-layout="estimation" data-host-game-label="Estimation" data-host-progress="{{ quiz_session.current_question_number|default:0 }} / {{ quiz.selected_questions.count }}">
     {% include 'includes/_unit_tutorial_notice.html' %}
     <!-- Quiz Status Header -->
     <div class="quiz-status-header mb-4">
@@ -24,15 +25,6 @@
                             <i data-lucide="clock"></i>
                             <span id="quizTimer">00:00</span>
                         </span>
-                        {% if lobby_url %}
-                        <span class="meta-item">
-                            <i data-lucide="link"></i>
-                            <a href="{{ lobby_url }}" target="_blank" style="font-size:0.85rem;word-break:break-all;">{{ lobby_url }}</a>
-                            <button class="btn btn-link btn-sm p-0 ms-1 copy-lobby-btn-monitor" title="Copy" data-url="{{ lobby_url }}" style="vertical-align:middle;">
-                                <i data-lucide="copy" style="width:13px;height:13px;"></i>
-                            </button>
-                        </span>
-                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -118,34 +110,24 @@
                             <div class="question-list" id="availableQuestions">
                                 {% for question in available_questions %}
                                 <div class="question-item" data-question-id="{{ question.id }}" data-host-question-item data-host-question-text="{{ question.question_text|escape }}">
-                                    <div class="question-content">
+                                    <div class="estimation-list-field estimation-list-question">
+                                        <span class="estimation-list-label">Frage</span>
                                         <div class="question-text" data-host-question-text-target>{{ question.question_text|truncatechars:120 }}</div>
-                                        <div class="question-preview">
-                                            <div class="answer-preview">
-                                                <strong>Correct Answer:</strong>
-                                                <span class="correct-answer">{{ question.get_formatted_correct_answer }}</span>
-                                            </div>
                                             {% if question.hint_text %}
                                             <div class="hint-preview">
                                                 <strong>Hint:</strong>
                                                 <span class="hint-text">{{ question.hint_text|truncatechars:80 }}</span>
                                             </div>
                                             {% endif %}
-                                        </div>
-                                        <div class="question-meta">
-                                            <span class="unit-badge">{{ question.get_unit_display }}</span>
-                                            {% if quiz.scoring_mode == 'rank' %}
-                                            <span class="points-badge">Ranking: Teilnehmerzahl</span>
-                                            {% else %}
-                                            <span class="points-badge">{{ question.get_zone_max_points }} pts</span>
-                                            <span class="tolerance-badge">±{{ question.tolerance_percentage }}%</span>
-                                            {% endif %}
-                                        </div>
                                     </div>
-                                    <div class="d-flex align-items-center gap-2">
-                                        <div>
-                                            <small class="text-muted d-block mb-1">Zeit in Sek.</small>
-                                            <input type="number" class="form-control form-control-sm question-time-input" placeholder="Time (s)" min="5" step="1" style="max-width: 120px;" value="{{ question.time_limit|default:default_question_time_limit }}">
+                                    <div class="estimation-list-controls">
+                                        <div class="estimation-list-field estimation-list-answer">
+                                            <span class="estimation-list-label">Antwort</span>
+                                            <span class="correct-answer">{{ question.get_formatted_correct_answer }}</span>
+                                        </div>
+                                        <div class="estimation-list-time">
+                                            <label for="questionTime{{ question.id }}">Zeit in Sek.</label>
+                                            <input id="questionTime{{ question.id }}" type="number" class="form-control form-control-sm question-time-input" min="5" step="1" value="{{ question.time_limit|default:default_question_time_limit }}">
                                         </div>
                                         <button type="button" class="btn btn-secondary send-question-btn" data-question-id="{{ question.id }}" {% if quiz.status != 'active' %}disabled title="Start the quiz to select questions"{% endif %}>
                                             <i data-lucide="mouse-pointer-click"></i>
@@ -169,10 +151,6 @@
                         </div>
                     {% elif prepared_question and not quiz.current_question %}
                         <div id="preparedQuestion" class="active-question-view">
-                            <div class="active-question-header">
-                                <h6>Ausgewählte Frage</h6>
-                            </div>
-
                             <div class="current-question-content">
                                 <div class="question-text">{{ prepared_question.question_text }}</div>
 
@@ -195,7 +173,7 @@
                                             {% if quiz.scoring_mode == 'rank' %}
                                                 Ranking: Punkte nach Teilnehmerzahl
                                             {% else %}
-                                                {{ prepared_question.get_zone_max_points }} pts max,
+                                                {{ prepared_question.get_zone_max_points }} P. max,
                                                 ±{{ prepared_question.tolerance_percentage }}% tolerance
                                                 (Mode: Zonen)
                                             {% endif %}
@@ -222,9 +200,8 @@
                     {% else %}
                         <!-- Active Question Display -->
                         <div id="activeQuestion">
-                            <div class="active-question-header">
-                                <h6>Current Question</h6>
-                                <div class="question-timer{% if question_runtime.question_phase != 'answering_open' %} d-none{% endif %}" id="questionTimerWrapper">
+                            <div class="active-question-header justify-content-end border-0 p-0 m-0">
+                                <div class="question-timer{% if question_runtime.question_phase != 'answering_open' or not question_runtime.answering_deadline_at %} d-none{% endif %}" id="questionTimerWrapper">
                                     <div class="timer-circle" id="questionTimerCircle">
                                         <span id="questionTimeLeft">{{ question_runtime.remaining_answer_time|default_if_none:0 }}</span>
                                     </div>
@@ -253,7 +230,7 @@
                                             {% if quiz.scoring_mode == 'rank' %}
                                                 Ranking: Punkte nach Teilnehmerzahl
                                             {% else %}
-                                                {{ quiz.current_question.get_zone_max_points }} pts max,
+                                                {{ quiz.current_question.get_zone_max_points }} P. max,
                                             ±{{ quiz.current_question.tolerance_percentage }}% tolerance
                                                 (Mode: Zonen)
                                             {% endif %}
@@ -316,7 +293,7 @@
                             </div>
                             <div class="participant-info">
                                 <div class="participant-name">{{ participant.name }}</div>
-                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} pts</div>
+                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} P.</div>
                                 <div class="participant-accuracy">{{ participant.get_average_accuracy }}% avg</div>
                             </div>
                             <div class="participant-status">
@@ -528,6 +505,113 @@
 
 .question-content {
     flex: 1;
+}
+
+/* Overview entries only; the prepared and live question keep their own layout. */
+[data-host-layout="estimation"][data-host-layout-screen="overview"] .question-panel > .card-header {
+    padding-inline: 1.25rem;
+}
+
+[data-host-layout="estimation"] #availableQuestions .question-item {
+    display: grid;
+    grid-template-rows: repeat(2, minmax(44px, 1fr));
+    align-items: stretch;
+    gap: .5rem;
+    padding: .5rem;
+    text-align: left;
+}
+
+[data-host-layout="estimation"] #availableQuestions {
+    gap: .75rem;
+}
+
+#availableQuestions .estimation-list-field {
+    position: relative;
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 12px 6px 34px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-primary);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow-wrap: anywhere;
+}
+
+#availableQuestions .estimation-list-label {
+    position: absolute;
+    top: 50%;
+    left: 13px;
+    transform: translate(-50%, -50%) rotate(-90deg);
+    color: var(--text-secondary);
+    font-size: .65rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: .04em;
+}
+
+#availableQuestions .estimation-list-question .question-text {
+    margin: 0;
+}
+
+#availableQuestions .estimation-list-question .hint-preview {
+    margin: .4rem 0 0;
+}
+
+#availableQuestions .estimation-list-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 96px auto;
+    grid-auto-rows: minmax(44px, auto);
+    align-items: stretch;
+    gap: .5rem;
+}
+
+#availableQuestions .estimation-list-time {
+    min-height: 44px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-primary);
+    padding: 4px 8px;
+}
+
+#availableQuestions .estimation-list-time label {
+    display: block;
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: .65rem;
+    line-height: 12px;
+}
+
+#availableQuestions .estimation-list-time input {
+    min-height: 0;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 2px;
+    background: transparent;
+    font-size: .95rem;
+    line-height: 20px;
+}
+
+#availableQuestions .send-question-btn {
+    min-height: 44px;
+    padding: .4rem .75rem;
+    font-size: .85rem;
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+@media (max-width: 575px) {
+    [data-host-layout="estimation"] #availableQuestions .question-item {
+        grid-template-rows: auto auto;
+    }
+    #availableQuestions .estimation-list-controls {
+        grid-template-columns: 96px minmax(0, 1fr);
+    }
+    #availableQuestions .estimation-list-answer {
+        grid-column: 1 / -1;
+    }
 }
 
 .question-text {
@@ -966,6 +1050,7 @@
 </style>
 
 <script src="{% static 'js/authoritative-game-state.js' %}"></script>
+{{ initial_live_responses|json_script:"initialHostResponses" }}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     // Save hub_session immediately for Back to Overview button
@@ -1648,10 +1733,18 @@ document.addEventListener('DOMContentLoaded', function() {
                 const inferredEliminated = rowText.includes('eliminated') || rowText.includes('ausgeschieden');
                 const prev = this.liveResponseState.get(name) || { answered: false, eliminated: false };
                 this.liveResponseState.set(name, {
-                    answered: !!prev.answered,
+                    ...prev, answered: !!prev.answered,
                     eliminated: !!(prev.eliminated || inferredEliminated),
                 });
             });
+            if (!this.initialResponsesLoaded) {
+                this.initialResponsesLoaded = true;
+                const initial = JSON.parse(document.getElementById('initialHostResponses').textContent);
+                for (const response of initial || []) {
+                    const previous = this.liveResponseState.get(response.participant_name) || {};
+                    this.liveResponseState.set(response.participant_name, {...previous, answered: true, response});
+                }
+            }
             this.renderLiveResponseState();
         }
 
@@ -1666,47 +1759,15 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         renderLiveResponseState() {
-            const responsesContainer = document.getElementById('liveResponses');
-            if (!responsesContainer) return;
-
-            const entries = Array.from(this.liveResponseState.entries());
-            if (!entries.length) {
-                responsesContainer.innerHTML = `
-                    <div class="no-responses">
-                        <i data-lucide="clock"></i>
-                        <p>No participant status available yet.</p>
-                    </div>
-                `;
-                const responseCount = document.getElementById('responseCount');
-                if (responseCount) responseCount.textContent = '0';
-                try { lucide.createIcons(); } catch(_) {}
-                return;
-            }
-
-            responsesContainer.innerHTML = '';
-            let answeredCount = 0;
-            entries.forEach(([participantName, state]) => {
-                const eliminated = !!state?.eliminated;
-                const answered = !eliminated && !!state?.answered;
-                if (answered) answeredCount += 1;
-
-                const quality = eliminated ? 'poor' : (answered ? 'excellent' : 'fair');
-                const detailText = eliminated ? 'Ausgeschieden' : (answered ? 'Antwort abgegeben' : 'Warte auf Antwort');
-
-                const row = document.createElement('div');
-                row.className = 'response-item';
-                row.innerHTML = `
-                    <div class="response-avatar ${quality}">${this.escapeHtml(participantName.charAt(0).toUpperCase())}</div>
-                    <div class="response-content">
-                        <div class="response-name">${this.escapeHtml(participantName)}</div>
-                        <div class="response-details">${detailText}</div>
-                    </div>
-                `;
-                responsesContainer.appendChild(row);
-            });
-
-            const responseCount = document.getElementById('responseCount');
-            if (responseCount) responseCount.textContent = `${answeredCount}/${entries.length}`;
+            const entries = [...this.liveResponseState.entries()];
+            HostResponseList.render(document.getElementById('liveResponses'), entries.map(([name, state]) => ({
+                name, state: state.eliminated ? 'eliminated' : state.answered ? 'submitted' : 'waiting',
+                answer: state.response?.formatted_answer ?? state.response?.user_answer ?? '',
+                context: state.response?.percentage_difference != null ? `Abweichung ${HostResponseList.number(state.response.percentage_difference)} %` : '',
+                points: state.response?.points_earned != null ? `${state.response.points_earned} P.` : '',
+            })));
+            const count = document.getElementById('responseCount');
+            if (count) count.textContent = `${entries.filter(([,s]) => s.answered && !s.eliminated).length}/${entries.length}`;
         }
 
         escapeHtml(value) {
@@ -1733,7 +1794,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 </div>
                 <div class="participant-info">
                     <div class="participant-name">${this.escapeHtml(participant.name)}</div>
-                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} pts</div>
+                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} P.</div>
                     <div class="participant-accuracy">0% avg</div>
                 </div>
                 <div class="participant-status">
@@ -1758,7 +1819,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const participantName = (response.participant_name || '').trim();
             if (!participantName) return;
             const prev = this.liveResponseState.get(participantName) || { answered: false, eliminated: false };
-            this.liveResponseState.set(participantName, { answered: true, eliminated: !!(prev.eliminated || response.is_eliminated) });
+            this.liveResponseState.set(participantName, { response, answered: true, eliminated: !!(prev.eliminated || response.is_eliminated) });
             this.renderLiveResponseState();
             return;
 
@@ -1787,7 +1848,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     <div class="response-name">${response.participant_name}</div>
                     <div class="response-details">
                         Estimated: <span class="response-estimate">${response.formatted_answer}</span> • 
-                        ${response.accuracy_percentage}% accuracy • +${response.points_earned} pts
+                        ${response.accuracy_percentage}% accuracy • +${response.points_earned} P.
                     </div>
                 </div>
                 <div class="response-time">${response.time_taken ? response.time_taken.toFixed(1) + 's' : '-'}</div>
@@ -1956,7 +2017,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 const el = document.getElementById('score-' + currentParticipantId);
-                if (el) el.textContent = data.new_score + ' pts';
+                if (el) el.textContent = data.new_score + ' P.';
                 const btn = document.querySelector(`.edit-score-btn[data-participant-id="${currentParticipantId}"]`);
                 if (btn) btn.dataset.currentScore = data.new_score;
                 bootstrap.Modal.getInstance(modal).hide();
@@ -1966,18 +2027,6 @@ document.addEventListener('DOMContentLoaded', function() {
         .finally(() => { this.disabled = false; });
     });
 })();
-</script>
-<script>
-document.querySelectorAll('.copy-lobby-btn-monitor').forEach(btn => {
-    btn.addEventListener('click', function() {
-        navigator.clipboard.writeText(this.dataset.url).then(() => {
-            const icon = this.querySelector('i');
-            icon.setAttribute('data-lucide', 'check');
-            lucide.createIcons();
-            setTimeout(() => { icon.setAttribute('data-lucide', 'copy'); lucide.createIcons(); }, 1500);
-        });
-    });
-});
 </script>
 
 {% with qb_game_key="estimation" qb_room_code=quiz.room_code qb_quiz=quiz %}

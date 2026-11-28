@@ -1,21 +1,31 @@
 {% extends "admin_dashboard/base.html" %}{% load static %}
 {% block title %}{{ quiz.title }} · Host{% endblock %}
 {% block page_title %}Where is this{% endblock %}
+{% block pre_navbar %}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{% static 'css/where-live.css' %}">
-<main class="where-live host-monitor-content"><h2>{{ quiz.title }}</h2><p>Frage <span id="questionProgress">0 / 0</span> · <span id="timeLeft"></span> · <span id="responseCount"></span></p>
+<main class="where-live host-monitor-content" data-host-layout="where" data-host-game-label="Where is this?"><h2>{{ quiz.title }}</h2><p>Frage <span id="questionProgress">0 / 0</span> · <span id="timeLeft"></span> · <span id="responseCount"></span></p>
 {% include 'includes/_unit_tutorial_notice.html' %}
 {% if quiz.status == 'waiting' and quiz.tutorial_enabled %}
 <label><input type="checkbox" id="showTutorialToggle"> Spielerläuterung anzeigen</label>
 <label><input type="checkbox" id="playTutorialToggle"> Tutorial spielen</label>
 {% endif %}
-<div class="where-controls"><button id="startQuizBtn" type="button" data-host-game-start disabled>Spiel starten / fortsetzen</button><button id="setInactiveBtn" type="button" disabled>Inaktiv setzen</button><button id="endQuizBtn" type="button" disabled>Spiel beenden</button>
-{% if hub_session %}<a href="{% url 'games_hub:monitor' hub_session %}" data-host-game-leave>Zur Sessionübersicht</a>{% endif %}<a href="{% url 'admin_dashboard:where_management' %}">Zur Spieleübersicht</a></div>
+<div class="where-controls"><button id="startQuizBtn" class="btn btn-success" type="button" data-host-game-start disabled>Spiel starten</button><button id="setInactiveBtn" class="btn btn-outline-warning" type="button" disabled><i data-lucide="pause-circle"></i> Spiel deaktivieren</button><button id="endQuizBtn" class="btn btn-outline-danger" type="button" disabled><i data-lucide="square"></i> Spiel beenden</button>
+{% if hub_session %}<a href="{% url 'games_hub:monitor' hub_session %}" data-host-game-leave><i data-lucide="arrow-left"></i> Zur Sessionübersicht</a>{% endif %}<a href="{% url 'admin_dashboard:where_management' %}">Zur Spieleübersicht</a></div>
 <p id="whereMessage" role="status"></p><p id="whereError" role="alert" hidden></p>
-<div class="where-controls"><select id="questionSelect" aria-label="Nächste Frage">{% for question in available_questions %}<option value="{{ question.pk }}">{{ question.question_text }}</option>{% endfor %}</select><button id="sendQuestionBtn" type="button" disabled>Ausgewählte Frage senden</button><button id="endQuestionBtn" type="button" disabled>Frage auflösen</button></div>
+<div class="row g-4"><div class="col-lg-8"><section class="card"><div class="card-header"><h2>Fragensteuerung</h2></div><div class="card-body">
+<div class="host-native-question-list" aria-label="Fragenliste">
+{% for question in available_questions %}
+<article class="host-list-entry" data-question-id="{{ question.pk }}">
+<div class="host-list-field host-list-question"><span class="host-list-label">Frage</span><div data-host-question-text-target>{{ question.question_text }}</div>{% if question.image %}<div class="question-image"><img class="question-thumbnail" src="{{ question.image.url }}" alt="Bild zur Frage" loading="lazy"></div>{% endif %}</div>
+<div class="host-list-controls"><div class="host-list-field host-list-answer"><span class="host-list-label">Antwort</span><span>{{ question.correct_latitude }}, {{ question.correct_longitude }} · {{ question.get_map_type_display }}</span></div><div class="host-list-time"><label>Zeit in Sek.</label><output>{{ question.time_limit }}</output></div><button type="button" class="btn btn-secondary" data-host-list-action="sendQuestionBtn" data-host-list-select="questionSelect" data-question-id="{{ question.pk }}" disabled>FRAGE SENDEN</button></div>
+</article>
+{% empty %}<p class="text-muted">Keine Fragen vorhanden.</p>{% endfor %}
+</div>
 <h3 id="questionText"></h3><img id="questionImage" alt="Bild zur Frage" hidden><div id="whereMap" class="where-map"></div>
 <div class="where-controls"><button id="zoomIn" aria-label="Vergrößern">+</button><button id="zoomOut" aria-label="Verkleinern">−</button><button id="resetMap">Kartenansicht zurücksetzen</button></div>
-<p id="revealExplanation"></p><div id="whereLeaderboard"></div></main>
+<p id="revealExplanation"></p>
+<div class="where-controls host-native-question-controls question-actions"><select id="questionSelect" aria-label="Nächste Frage">{% for question in available_questions %}<option value="{{ question.pk }}">{{ question.question_text }}</option>{% endfor %}</select><button id="sendQuestionBtn" type="button" disabled>Ausgewählte Frage senden</button><button id="endQuestionBtn" type="button" disabled>Frage auflösen</button></div></div></section></div><div class="col-lg-4"><section class="card"><div class="card-header"><h2>Eingegangene Antworten</h2></div><div class="card-body" id="whereHostResponses"></div></section><section class="card"><div class="card-header"><h2>Teilnehmer und Spielstand</h2></div><div class="card-body" id="whereLeaderboard"></div></section></div></div></main>
 {{ where_config|json_script:'whereConfig' }}
 <script src="{% static 'js/authoritative-game-state.js' %}"></script>
 <script src="{% static 'vendor/proj4/proj4.js' %}"></script><script src="{% static 'js/where-map.js' %}"></script><script src="{% static 'js/where-live.js' %}"></script>

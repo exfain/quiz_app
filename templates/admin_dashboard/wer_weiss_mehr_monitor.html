@@ -5,16 +5,14 @@
 {% block page_title %}Wer weiß mehr? Monitor{% endblock %}
 {% block page_subtitle %}Sets starten, Runden reviewen und Antworten manuell zuordnen{% endblock %}
 
+{% block pre_navbar %}{% endblock %}
 {% block content %}
-<div class="container-fluid py-3 host-monitor-content">
+<div class="container-fluid py-3 host-monitor-content" data-host-layout="wer_weiss_mehr" data-host-game-label="Wer weiß mehr?">
     {% include 'includes/_unit_tutorial_notice.html' %}
     <div class="d-flex justify-content-between align-items-start gap-3 mb-4">
         <div>
             <h2 class="mb-1 qa-game-title-font">{{ quiz.title }}</h2>
             <div class="text-muted">Raum {{ quiz.room_code }} · <span id="participantCount">{{ participant_count }}</span> Teilnehmer</div>
-            {% if lobby_url %}
-                <a href="{{ lobby_url }}" target="_blank" class="small">{{ lobby_url }}</a>
-            {% endif %}
         </div>
         <div class="d-flex flex-wrap gap-2 justify-content-end">
             <span class="badge bg-secondary align-self-center" id="statusBadge">{{ quiz.get_status_display }}</span>
@@ -33,9 +31,9 @@
             <button class="btn btn-success {% if quiz.status != 'waiting' and quiz.status != 'inactive' %}d-none{% endif %}" id="startQuizBtn" data-host-game-start data-host-game-resume="{% if quiz.status == 'inactive' %}true{% else %}false{% endif %}">
                 {% if quiz.status == 'inactive' %}Spiel reaktivieren{% else %}Spiel starten{% endif %}
             </button>
-            <button class="btn btn-outline-warning {% if quiz.status != 'active' %}d-none{% endif %}" id="setInactiveBtn">Aktives Spiel auf inaktiv setzen</button>
-            <button class="btn btn-warning {% if quiz.status != 'active' %}d-none{% endif %}" id="endQuizBtn">Spiel beenden</button>
-            <a class="btn btn-outline-secondary" id="backToHubBtn" data-host-game-leave href="{% if hub_session %}/hub/monitor/{{ hub_session }}/{% else %}{% url 'admin_dashboard:home' %}{% endif %}">Zurück</a>
+            <button class="btn btn-outline-warning {% if quiz.status != 'active' %}d-none{% endif %}" id="setInactiveBtn"><i data-lucide="pause-circle"></i> Aktives Spiel auf inaktiv setzen</button>
+            <button class="btn btn-warning {% if quiz.status != 'active' %}d-none{% endif %}" id="endQuizBtn"><i data-lucide="square"></i> Spiel beenden</button>
+            <a class="btn btn-outline-secondary" id="backToHubBtn" data-host-game-leave href="{% if hub_session %}/hub/monitor/{{ hub_session }}/{% else %}{% url 'admin_dashboard:home' %}{% endif %}"><i data-lucide="arrow-left"></i> Zurück</a>
         </div>
     </div>
 
@@ -604,6 +602,10 @@ function renderState(nextState) {
 
 function applyState(nextState) {
     state = nextState;
+    const layout = document.querySelector('[data-host-layout]');
+    layout.dataset.hostRoundText = nextState.question && nextState.current_round > 0 ? `Runde ${nextState.current_round}` : '';
+    layout.dataset.hostPhaseText = nextState.question_phase === 'prompt_visible' ? 'Aufgabe vorgestellt' : ({round_active: 'Antwortphase l\u00e4uft', review: 'Antwortphase beendet', set_completed: 'Set abgeschlossen'})[nextState.phase] || '';
+    layout.dataset.hostScreen = nextState.question ? (['review', 'set_completed'].includes(nextState.phase) ? 'review' : 'question') : 'overview';
     window.unitTutorialNotice?.setFromPayload(nextState);
     document.getElementById('statusBadge').textContent = nextState.game_status;
     document.getElementById('participantCount').textContent = (nextState.participants || []).length;
@@ -672,24 +674,21 @@ function renderQuestionArea(s) {
     }
     list.innerHTML = '';
     current.innerHTML = `
-        <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
-            <div>
-                <div class="text-muted small">Phase: ${s.phase} · Runde ${s.current_round}</div>
-                <h3>${escapeHtml(s.question.question_text)}</h3>
-                <div>${s.question.revealed_count}/${s.question.answer_count} Antworten aufgedeckt</div>
-            </div>
-            <div class="${s.game_status === 'active' ? 'btn-group' : 'text-end'}">
-                ${s.game_status === 'active' ? `
-                ${s.question_phase === 'prompt_visible' ? '<button class="btn btn-success" id="openRoundBtn" disabled aria-disabled="true">ANTWORT FREIGEBEN</button>' : ''}
-                ${s.phase === 'round_active' ? '<button class="btn btn-warning" id="endRoundBtn">Runde beenden</button>' : ''}
-                ${s.phase === 'review' && s.can_start_next_round ? '<button class="btn btn-success" id="nextRoundBtn">Nächste Runde</button>' : ''}
-                ${s.phase === 'set_completed' ? '<button class="btn btn-primary" id="clearSetBtn">Zur Setauswahl</button>' : ''}
-                ${s.phase !== 'set_completed' ? '<button class="btn btn-outline-danger" id="finishSetBtn">Set beenden</button>' : ''}
-                ` : '<span class="badge bg-success">Spiel beendet</span>'}
-            </div>
+        <div class="current-question-content">
+            <h3>${escapeHtml(s.question.question_text)}</h3>
+            <div>${s.question.revealed_count}/${s.question.answer_count} Antworten aufgedeckt</div>
         </div>
         <div class="wwm-tiles mb-3">
             ${s.question.tiles.map(tile => `<div class="wwm-tile ${tile.revealed ? 'revealed' : 'host-hidden'}" title="${tile.revealed ? 'Für Teilnehmer aufgedeckt' : 'Für Teilnehmer noch verdeckt'}">${escapeHtml(tile.text || '?')}</div>`).join('')}
+        </div>
+        <div class="question-actions">
+            ${s.game_status === 'active' ? `
+            ${s.question_phase === 'prompt_visible' ? '<button class="btn btn-success" id="openRoundBtn" disabled aria-disabled="true">ANTWORT FREIGEBEN</button>' : ''}
+            ${s.phase === 'round_active' ? '<button class="btn btn-warning" id="endRoundBtn">Runde beenden</button>' : ''}
+            ${s.phase === 'review' && s.can_start_next_round ? '<button class="btn btn-success" id="nextRoundBtn">Nächste Runde</button>' : ''}
+            ${s.phase === 'set_completed' ? '<button class="btn btn-primary" id="clearSetBtn">Zur Setauswahl</button>' : ''}
+            ${s.phase !== 'set_completed' ? '<button class="btn btn-outline-danger" id="finishSetBtn">Set beenden</button>' : ''}
+            ` : '<span class="badge bg-success">Spiel beendet</span>'}
         </div>
     `;
     document.getElementById('openRoundBtn')?.addEventListener('click', openRound);
@@ -720,15 +719,6 @@ function scheduleOpenRoundAvailability(s) {
     }
 }
 function ensureResponseTable(responsesBox) {
-    let tbody = responsesBox.querySelector('[data-response-rows]');
-    if (tbody) return tbody;
-    responsesBox.innerHTML = `
-        <div class="table-responsive"><table class="table align-middle">
-            <thead><tr><th>Teilnehmer</th><th>Antwort</th><th>Runde/Zeit</th><th>Auto</th><th>Zielantwort</th><th>Status</th><th>Korrektur</th></tr></thead>
-            <tbody data-response-rows></tbody>
-        </table></div>
-    `;
-    tbody = responsesBox.querySelector('[data-response-rows]');
     if (!responsesBox.dataset.correctionEventsBound) {
         responsesBox.addEventListener('change', event => {
             const select = event.target.closest('.correction-target');
@@ -744,7 +734,7 @@ function ensureResponseTable(responsesBox) {
         });
         responsesBox.dataset.correctionEventsBound = 'true';
     }
-    return tbody;
+    return responsesBox;
 }
 
 function renderResponseRow(row, response, s, options) {
@@ -770,57 +760,39 @@ function renderResponseRow(row, response, s, options) {
 
 function renderResponses(s) {
     const responses = s.responses || [];
-    const responsesBox = document.getElementById('responsesBox');
-    const nextDraftContext = `${s.question?.id || ''}:${s.current_round || 0}`;
-    if (correctionDraftContext !== nextDraftContext) {
-        correctionDrafts.clear();
-        correctionDraftContext = nextDraftContext;
-    }
-    if (!responses.length) {
-        correctionDrafts.clear();
-        responsesBox.replaceChildren(document.createTextNode('Noch keine Antworten.'));
-        return;
-    }
-    const options = (s.target_answers || []).map(answer =>
-        `<option value="${answer.id}">${escapeHtml(answer.text)}${answer.revealed ? ' (aufgedeckt)' : ''}</option>`
-    ).join('');
-    const tbody = ensureResponseTable(responsesBox);
-    const responseRows = new Map(
-        Array.from(tbody.querySelectorAll('tr[data-response-id]'))
-            .map(row => [Number(row.dataset.responseId), row])
-    );
-    const visibleResponseIds = new Set(responses.map(response => Number(response.id)));
-    for (const responseId of correctionDrafts.keys()) {
-        if (!visibleResponseIds.has(responseId)) correctionDrafts.delete(responseId);
-    }
-
-    responses.forEach((response, index) => {
-        const responseId = Number(response.id);
-        const signature = JSON.stringify([response, s.phase, s.current_round, s.target_answers || []]);
-        let row = responseRows.get(responseId);
-        if (!row) {
-            row = document.createElement('tr');
-            row.dataset.responseId = String(responseId);
-            renderResponseRow(row, response, s, options);
-            row._serverSignature = signature;
-        } else if (!correctionDrafts.has(responseId) && row._serverSignature !== signature) {
-            renderResponseRow(row, response, s, options);
-            row._serverSignature = signature;
+    const box = ensureResponseTable(document.getElementById('responsesBox'));
+    const context = `${s.question?.id || ''}:${s.current_round || 0}`;
+    if (correctionDraftContext !== context) { correctionDrafts.clear(); box._responseRows = new Map(); correctionDraftContext = context; }
+    const signature = JSON.stringify([context, responses, s.phase, s.target_answers, s.participants]);
+    if (box._responseSignature === signature) return;
+    box._responseSignature = signature;
+    const options = (s.target_answers || []).map(answer => `<option value="${answer.id}">${escapeHtml(answer.text)}${answer.revealed ? ' (aufgedeckt)' : ''}</option>`).join('');
+    const previous = box._responseRows || new Map();
+    const current = new Map();
+    const rows = responses.map(response => {
+        const id = Number(response.id);
+        let row = previous.get(id);
+        const fingerprint = JSON.stringify([response, s.phase, s.target_answers]);
+        if (!row) { row = document.createElement('tr'); row.dataset.responseId = id; }
+        if (!correctionDrafts.has(id) && row._serverSignature !== fingerprint || !row.childNodes.length) {
+            renderResponseRow(row, response, s, options); row._serverSignature = fingerprint;
         }
-        const currentRow = tbody.children[index];
-        if (currentRow !== row) tbody.insertBefore(row, currentRow || null);
+        current.set(id, row);
+        return {name: response.participant_name, state: response.needs_manual_review ? 'submitted' : response.is_correct ? 'correct' : 'incorrect',
+            answer: response.answer_text, context: `Runde ${response.round_number || s.current_round || '–'}`,
+            details: () => { const table = document.createElement('table'); const body = document.createElement('tbody'); body.append(row); table.append(body); return table; }};
     });
-
-    responseRows.forEach((row, responseId) => {
-        if (!visibleResponseIds.has(responseId)) row.remove();
-    });
+    for (const id of correctionDrafts.keys()) if (!current.has(id)) correctionDrafts.delete(id);
+    box._responseRows = current;
+    HostResponseList.render(box, rows, (s.participants || []).map(p => p.name));
 }
+
 function renderParticipants(participants) {
     document.getElementById('participantsBox').innerHTML = participants.map(p => `
         <div class="d-flex justify-content-between align-items-center border-bottom py-2">
             <div><span class="status-dot ${p.is_active ? 'active' : ''}"></span> <strong>${escapeHtml(p.name)}</strong></div>
             <div class="text-end small">
-                <div>${p.total_score} Punkte</div>
+                <div>${p.total_score} P.</div>
                 <div class="${p.is_eliminated ? 'text-warning' : 'text-success'}">${p.is_eliminated ? 'ausgeschieden' : 'aktiv'}</div>
             </div>
         </div>

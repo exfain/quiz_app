@@ -5,14 +5,16 @@
 {% block page_title %}Host-Punktevergabe Monitor{% endblock %}
 {% block page_subtitle %}{{ game.title }} - {{ game.room_code }}{% endblock %}
 
+{% block pre_navbar %}{% endblock %}
 {% block content %}
-<div class="host-monitor-content">
+<div class="host-monitor-content" data-host-layout="host_points" data-host-game-label="Host-Punktevergabe">
     <div class="host-status-bar">
         <div><div class="host-status-label">Spiel</div><strong class="qa-game-title-font">{{ game.title }}</strong></div>
         <div><div class="host-status-label">Typ</div><span class="badge bg-dark">Host-Punktevergabe</span></div>
         <div><div class="host-status-label">Code</div><code>{{ game.room_code }}</code></div>
         <div><div class="host-status-label">Status</div><span id="hostGameStatus" class="badge bg-secondary">{{ game.status }}</span></div>
         <div><div class="host-status-label">Runde</div><strong id="hostRoundNumber">{{ game.current_round_number|default:0 }}</strong></div>
+        <button class="btn btn-outline-warning btn-sm" id="setInactiveBtn" disabled><i data-lucide="pause-circle"></i> Spiel deaktivieren</button>
     </div>
 
     <div class="row g-3">
@@ -27,7 +29,7 @@
                     <div class="d-flex flex-wrap gap-2 mb-3">
                         <button class="btn btn-primary {% if game.status == 'active' or game.status == 'completed' %}d-none{% endif %}" id="startQuizBtn" data-host-game-start>Spiel starten</button>
                         <button class="btn btn-outline-primary d-none" id="nextRoundBtn">Nächste Runde</button>
-                        <button class="btn btn-outline-danger" id="endGameBtn" {% if game.status != 'active' %}disabled{% endif %}>Spiel beenden</button>
+                        <button class="btn btn-outline-danger" id="endGameBtn" {% if game.status != 'active' %}disabled{% endif %}><i data-lucide="square"></i> Spiel beenden</button>
                     </div>
                     <div id="completedBanner" class="alert alert-success py-2 mb-0 {% if game.status != 'completed' %}d-none{% endif %}">Spiel beendet. Der finale Spielstand ist sichtbar.</div>
                 </div>
@@ -84,9 +86,9 @@
             <div class="card border-0 shadow-sm mt-3">
                 <div class="card-body d-flex flex-wrap gap-2">
                     {% if hub_session %}
-                    <a class="btn btn-outline-secondary btn-sm" id="backToHubBtn" data-host-game-leave href="/hub/monitor/{{ hub_session }}/">Zur Session-Übersicht</a>
+                    <a class="btn btn-outline-secondary btn-sm" id="backToHubBtn" data-host-game-leave href="/hub/monitor/{{ hub_session }}/"><i data-lucide="arrow-left"></i> Zur Session-Übersicht</a>
                     {% else %}
-                    <a class="btn btn-outline-secondary btn-sm" id="backToHubBtn" data-host-game-leave href="{% url 'admin_dashboard:sessions_overview' %}">Zur Session-Übersicht</a>
+                    <a class="btn btn-outline-secondary btn-sm" id="backToHubBtn" data-host-game-leave href="{% url 'admin_dashboard:sessions_overview' %}"><i data-lucide="arrow-left"></i> Zur Session-Übersicht</a>
                     {% endif %}
                 </div>
             </div>
@@ -124,6 +126,7 @@ function actionButton(payload) {
         admin_start_game: 'startQuizBtn',
         admin_next_round: 'nextRoundBtn',
         admin_end_game: 'endGameBtn',
+        admin_set_inactive: 'setInactiveBtn',
     };
     return document.getElementById(ids[payload.type]);
 }
@@ -206,6 +209,7 @@ function renderControls(gameStatus) {
     document.getElementById('startQuizBtn').classList.toggle('d-none', gameActive || gameStatus === 'completed');
     document.getElementById('nextRoundBtn').classList.toggle('d-none', !gameActive);
     document.getElementById('endGameBtn').disabled = !gameActive;
+    document.getElementById('setInactiveBtn').disabled = !gameActive;
     const explanationToggle = document.getElementById('showTutorialToggle');
     if (explanationToggle) explanationToggle.disabled = gameActive;
 }
@@ -252,6 +256,7 @@ document.getElementById('nextRoundBtn').addEventListener('click', () => send({ t
 document.getElementById('endGameBtn').addEventListener('click', () => {
     if (confirm('Host-Punktevergabe beenden?')) send({ type: 'admin_end_game' });
 });
+document.getElementById('setInactiveBtn').addEventListener('click', () => send({ type: 'admin_set_inactive' }));
 window.adminGameMonitor = {
     get websocket() {
         return hostRuntime.socket;

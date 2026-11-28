@@ -26,6 +26,18 @@ def start_chromium_browser(headless=True):
     return playwright, browser
 
 
+def desktop_host_phase_widths(phase):
+    """Compare a rendered phase strip with the common desktop grid."""
+    return phase.evaluate("""phase => {
+        const page = phase.closest('.page-content');
+        const style = getComputedStyle(page);
+        const contentWidth = page.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const gap = 16;
+        const cardBorders = 2;
+        return [phase.getBoundingClientRect().width, (contentWidth - gap) * 1.7 / 2.7 - cardBorders];
+    }""")
+
+
 def install_browser_test_stubs(context):
     """Provide local browser globals normally loaded from CDN UI libraries."""
     context.add_init_script(

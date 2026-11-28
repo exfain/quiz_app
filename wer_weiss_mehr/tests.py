@@ -150,9 +150,9 @@ class WerWeissMehrRuntimeTests(TestCase):
             source,
         )
         self.assertIn('correctionDrafts.has(responseId)', source)
-        self.assertIn('correctionDrafts.delete(responseId);', source)
+        self.assertIn('correctionDrafts.delete(id);', source)
         self.assertIn(
-            "const nextDraftContext = `${s.question?.id || ''}:${s.current_round || 0}`;",
+            "const context = `${s.question?.id || ''}:${s.current_round || 0}`;",
             source,
         )
         render_responses = source.split('function renderResponses(s) {', 1)[1].split(
@@ -160,9 +160,10 @@ class WerWeissMehrRuntimeTests(TestCase):
             1,
         )[0]
         self.assertNotIn('responsesBox.innerHTML', render_responses)
-        self.assertIn("tbody.querySelectorAll('tr[data-response-id]')", render_responses)
-        self.assertIn('!correctionDrafts.has(responseId)', render_responses)
-        self.assertIn('tbody.insertBefore(row, currentRow || null);', render_responses)
+        self.assertIn('const previous = box._responseRows || new Map();', render_responses)
+        self.assertIn('!correctionDrafts.has(id)', render_responses)
+        self.assertIn('box._responseRows = current;', render_responses)
+        self.assertIn('if (box._responseSignature === signature) return;', render_responses)
         self.assertIn("responsesBox.dataset.correctionEventsBound = 'true';", source)
 
     def test_manual_round_templates_use_automatic_field_reveal_without_board_button(self):

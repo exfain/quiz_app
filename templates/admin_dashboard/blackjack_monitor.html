@@ -6,8 +6,9 @@
 {% block page_title %}BlackJack Quiz Monitor{% endblock %}
 {% block page_subtitle %}Real-time monitoring and control for your live BlackJack quiz session{% endblock %}
 
+{% block pre_navbar %}{% endblock %}
 {% block content %}
-<div class="blackjack-monitor-content host-monitor-content">
+<div class="blackjack-monitor-content host-monitor-content" data-host-layout="blackjack" data-host-game-label="Black Jack Quiz" data-host-progress="{{ quiz_session.current_question_number|default:0 }} / {{ quiz.selected_questions.count }}">
     {% include 'includes/_unit_tutorial_notice.html' with tutorial_notice_label='Tutorialset' %}
     <div id="blackjackMonitorState"
          data-selected-set-number="{{ selected_set_number }}"
@@ -35,15 +36,6 @@
                             <i data-lucide="clock"></i>
                             <span id="quizTimer">00:00</span>
                         </span>
-                        {% if lobby_url %}
-                        <span class="meta-item">
-                            <i data-lucide="link"></i>
-                            <a href="{{ lobby_url }}" target="_blank" style="font-size:0.85rem;word-break:break-all;">{{ lobby_url }}</a>
-                            <button class="btn btn-link btn-sm p-0 ms-1 copy-lobby-btn-monitor" title="Copy" data-url="{{ lobby_url }}" style="vertical-align:middle;">
-                                <i data-lucide="copy" style="width:13px;height:13px;"></i>
-                            </button>
-                        </span>
-                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -290,7 +282,7 @@
                         <!-- Active Question Display -->
                         <div id="activeQuestion">
                             <div class="active-question-header">
-                                <h6>Current Question (Set {{ current_set_number }}/{{ total_sets }}, {{ current_question_in_set }}/{{ current_set_question_count }})</h6>
+                                <p class="mb-0" data-host-round-progress>Set {{ current_set_number }}/{{ total_sets }} · Frage {{ current_question_in_set }}/{{ current_set_question_count }}</p>
                                 <div class="question-timer{% if question_runtime.question_phase != 'answering_open' %} d-none{% endif %}">
                                     <div class="timer-circle" id="questionTimerCircle">
                                         <span id="questionTimeLeft">{{ question_runtime.remaining_answer_time|default:0 }}</span>
@@ -384,7 +376,7 @@
                                         <span class="blackjack-badge">21!</span>
                                     {% endif %}
                                 </div>
-                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_points }} points</div>
+                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_points }} P.</div>
                                 <div class="participant-status">{{ participant.questions_answered }}/{{ participant_progress_question_count }} answered</div>
                             </div>
                             <div class="participant-status-dot">
@@ -1177,6 +1169,7 @@
 </style>
 
 <script src="{% static 'js/authoritative-game-state.js' %}"></script>
+{{ initial_live_responses|json_script:"initialHostResponses" }}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     // Save hub_session immediately for Back to Overview button
@@ -1979,10 +1972,18 @@ document.addEventListener('DOMContentLoaded', function() {
                 const inferredEliminated = rowText.includes('eliminated') || rowText.includes('ausgeschieden') || rowText.includes('bust');
                 const prev = this.liveResponseState.get(name) || { answered: false, eliminated: false };
                 this.liveResponseState.set(name, {
-                    answered: !!prev.answered,
+                    ...prev, answered: !!prev.answered,
                     eliminated: !!(prev.eliminated || inferredEliminated),
                 });
             });
+            if (!this.initialResponsesLoaded) {
+                this.initialResponsesLoaded = true;
+                const initial = JSON.parse(document.getElementById('initialHostResponses').textContent);
+                for (const response of initial || []) {
+                    const previous = this.liveResponseState.get(response.participant_name) || {};
+                    this.liveResponseState.set(response.participant_name, {...previous, answered: true, response});
+                }
+            }
             this.renderLiveResponseState();
         }
 
@@ -1997,49 +1998,15 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         renderLiveResponseState() {
-            const responsesContainer = document.getElementById('liveResponses');
-            if (!responsesContainer) return;
-
-            const entries = Array.from(this.liveResponseState.entries());
-            if (!entries.length) {
-                responsesContainer.innerHTML = `
-                    <div class="no-responses">
-                        <i data-lucide="clock"></i>
-                        <p>No participant status available yet.</p>
-                    </div>
-                `;
-                const responseCount = document.getElementById('responseCount');
-                if (responseCount) responseCount.textContent = '0';
-                try { lucide.createIcons(); } catch(_) {}
-                return;
-            }
-
-            responsesContainer.innerHTML = '';
-            let answeredCount = 0;
-            let eligibleCount = 0;
-            entries.forEach(([participantName, state]) => {
-                const eliminated = !!state?.eliminated;
-                const answered = !eliminated && !!state?.answered;
-                if (!eliminated) eligibleCount += 1;
-                if (answered) answeredCount += 1;
-
-                const quality = eliminated ? 'poor' : (answered ? 'excellent' : 'fair');
-                const detailText = eliminated ? 'Ausgeschieden' : (answered ? 'Antwort abgegeben' : 'Warte auf Antwort');
-
-                const row = document.createElement('div');
-                row.className = 'response-item';
-                row.innerHTML = `
-                    <div class="response-avatar ${quality}">${this.escapeHtml(participantName.charAt(0).toUpperCase())}</div>
-                    <div class="response-content">
-                        <div class="response-name">${this.escapeHtml(participantName)}</div>
-                        <div class="response-details">${detailText}</div>
-                    </div>
-                `;
-                responsesContainer.appendChild(row);
-            });
-
-            const responseCount = document.getElementById('responseCount');
-            if (responseCount) responseCount.textContent = `${answeredCount}/${eligibleCount}`;
+            const entries = [...this.liveResponseState.entries()];
+            HostResponseList.render(document.getElementById('liveResponses'), entries.map(([name, state]) => ({
+                name, state: state.eliminated ? 'eliminated' : state.answered ? 'submitted' : 'waiting',
+                answer: state.response?.formatted_answer ?? state.response?.user_answer ?? '',
+                context: state.response?.total_points != null ? `${state.response.is_busted ? 'Bust · ' : ''}Gesamt ${state.response.total_points} Sterne` : '',
+                points: state.response?.points_earned != null ? `${state.response.points_earned} Sterne` : '',
+            })));
+            const count = document.getElementById('responseCount');
+            if (count) count.textContent = `${entries.filter(([,s]) => s.answered && !s.eliminated).length}/${entries.filter(([,s]) => !s.eliminated).length}`;
         }
 
         escapeHtml(value) {
@@ -2072,7 +2039,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         ${this.escapeHtml(participant.name)}
                         ${participant.is_busted ? '<span class="bust-badge">BUST</span>' : ''}
                     </div>
-                    <div class="participant-score" id="score-${participant.id}">${participant.total_points || 0} points</div>
+                    <div class="participant-score" id="score-${participant.id}">${participant.total_points || 0} P.</div>
                     <div class="participant-status">0/{{ participant_progress_question_count }} answered</div>
                 </div>
                 <div class="participant-status-dot">
@@ -2097,7 +2064,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const participantName = (response.participant_name || '').trim();
             if (!participantName) return;
             const prev = this.liveResponseState.get(participantName) || { answered: false, eliminated: false };
-            this.liveResponseState.set(participantName, { answered: true, eliminated: !!(prev.eliminated || response.is_eliminated || response.is_busted) });
+            this.liveResponseState.set(participantName, { response, answered: true, eliminated: !!(prev.eliminated || response.is_eliminated || response.is_busted) });
             this.renderLiveResponseState();
             return;
 
@@ -2125,7 +2092,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     <div class="response-name">${this.escapeHtml(response.participant_name)}</div>
                     <div class="response-details">
                         Answer: <span class="response-answer">${response.user_answer}</span> • 
-                        ${response.points_earned} pts • Total: ${response.total_points}
+                        ${response.points_earned} P. • Total: ${response.total_points}
                         ${response.is_busted ? ' • <strong>BUSTED!</strong>' : ''}
                     </div>
                 </div>
@@ -2341,18 +2308,6 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 })();
-</script>
-<script>
-document.querySelectorAll('.copy-lobby-btn-monitor').forEach(btn => {
-    btn.addEventListener('click', function() {
-        navigator.clipboard.writeText(this.dataset.url).then(() => {
-            const icon = this.querySelector('i');
-            icon.setAttribute('data-lucide', 'check');
-            lucide.createIcons();
-            setTimeout(() => { icon.setAttribute('data-lucide', 'copy'); lucide.createIcons(); }, 1500);
-        });
-    });
-});
 </script>
 
 {% with qb_game_key="blackjack" qb_room_code=quiz.room_code qb_quiz=quiz %}

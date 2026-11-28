@@ -701,7 +701,7 @@ def clue_rush_monitor(request, room_code):
         except ValueError:
             current_index = -1
         current_clue_has_next = current_index >= 0 and current_index < (len(clue_ids) - 1)
-        if current_clue_has_next and quiz_session.clue_end_time:
+        if quiz.status == 'active' and quiz_session.is_question_active and quiz_session.clue_end_time:
             current_clue_time_left = max(
                 math.ceil((quiz_session.clue_end_time - timezone.now()).total_seconds()),
                 0,
@@ -6865,6 +6865,11 @@ def estimation_monitor(request, room_code):
     )
     
     context = {
+        'initial_live_responses': [{
+            'participant_name': a.participant.name, 'formatted_answer': a.get_formatted_user_answer(),
+            'points_earned': a.points_earned, 'percentage_difference': a.get_percentage_difference(),
+        } for a in EstimationAnswer.objects.filter(quiz=quiz, question_id=quiz.current_question_id,
+            round_number=current_round(quiz), participant__in=participants).select_related('participant')] if quiz.current_question_id else [],
         'quiz': quiz,
         'participants': participants,
         'participant_count': participants.count(),
@@ -7234,6 +7239,12 @@ def who_monitor(request, room_code):
     from games_hub.quiz_rounds import progress as round_progress
     host_progress = round_progress(quiz, 'who', hub_session, question_id=quiz.current_question_id)
     context = {
+        'initial_live_responses': [{
+            'participant_name': a.participant.name, 'selected_liars_names': a.get_selected_liars_names(),
+            'points_earned': a.points_earned, 'correct_identifications': a.get_correct_identifications_count(),
+            'total_people': a.get_total_people_count(),
+        } for a in WhoAnswer.objects.filter(quiz=quiz, question_id=quiz.current_question_id,
+            round_number=current_round(quiz), participant__in=participants).select_related('participant')] if quiz.current_question_id else [],
         'quiz': quiz,
         'participants': participants,
         'participant_count': participants.count(),
@@ -8879,6 +8890,13 @@ def blackjack_monitor(request, room_code):
     question_runtime = bj.build_state(quiz, hub_session, host=True)
     
     context = {
+        'initial_live_responses': [{
+            'participant_name': a.participant.name, 'user_answer': a.user_answer,
+            'points_earned': a.points_earned, 'total_points': a.participant.total_points,
+            'is_busted': a.participant.is_busted,
+        } for a in BlackJackAnswer.objects.filter(quiz=quiz, question_id=quiz.current_question_id,
+            set_round_number=(0 if any(r.get('legacy') and r['number'] == quiz_session.current_set_round_number for r in quiz_session.set_rounds) else quiz_session.current_set_round_number),
+            participant__in=participants).select_related('participant')] if quiz.current_question_id else [],
         'quiz': quiz,
         'participants': participants,
         'participant_count': len(participants),

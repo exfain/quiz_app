@@ -5,8 +5,9 @@
 {% block page_title %}Clue Rush Monitor{% endblock %}
 {% block page_subtitle %}Reveal clues, watch participants, and control the session{% endblock %}
 
+{% block pre_navbar %}{% endblock %}
 {% block content %}
-<div class="where-monitor-content host-monitor-content">
+<div class="where-monitor-content host-monitor-content" data-host-layout="clue_rush" data-host-game-label="Clue Rush" data-host-progress="{{ quiz_session.current_question_number|default:0 }} / {{ quiz.selected_questions.count }}">
     {% include 'includes/_unit_tutorial_notice.html' %}
     <!-- Quiz Status Header -->
     <div class="quiz-status-header mb-4">
@@ -23,15 +24,6 @@
                             <i data-lucide="clock"></i>
                             <span id="quizTimer">00:00</span>
                         </span>
-                        {% if lobby_url %}
-                        <span class="meta-item">
-                            <i data-lucide="link"></i>
-                            <a href="{{ lobby_url }}" target="_blank" style="font-size:0.85rem;word-break:break-all;">{{ lobby_url }}</a>
-                            <button class="btn btn-link btn-sm p-0 ms-1 copy-lobby-btn-monitor" title="Copy" data-url="{{ lobby_url }}" style="vertical-align:middle;">
-                                <i data-lucide="copy" style="width:13px;height:13px;"></i>
-                            </button>
-                        </span>
-                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -155,31 +147,11 @@
                     {% else %}
                         <!-- Active Question Display -->
                         <div id="activeQuestion">
-                            <div class="active-question-header">
-                                <h6>Current Question</h6>
-                            </div>
-                            
                             <div class="current-question-content">
                                 <div class="question-text">{{ quiz.current_question.question_text }}</div>
                                 
                                 <div class="clue-controls mb-3">
-                                    <div class="d-flex align-items-center justify-content-between mb-2">
-                                        <h6 class="mb-0">Clues</h6>
-                                        <div class="btn-group">
-                                            {% if question_runtime.question_phase == 'prompt_visible' %}
-                                            <button class="btn btn-primary" id="startCluesBtn" data-question-id="{{ quiz.current_question.id }}" disabled aria-disabled="true">
-                                                <i data-lucide="play"></i>
-                                                HINWEISE STARTEN
-                                            </button>
-                                            {% endif %}
-                                            {% if question_runtime.question_phase == 'answering_open' %}
-                                            <button class="btn btn-warning" id="endQuestionBtn">
-                                                <i data-lucide="skip-forward"></i>
-                                                End Question Early
-                                            </button>
-                                            {% endif %}
-                                        </div>
-                                    </div>
+                                    <h6 class="mb-2">Hinweise</h6>
                                     <ul class="list-group" id="clueList">
                                         {% for clue in quiz.current_question.clues.all %}
                                         <li class="list-group-item d-flex justify-content-between align-items-center" data-clue-order="{{ forloop.counter }}">
@@ -192,6 +164,20 @@
                                         </li>
                                         {% endfor %}
                                     </ul>
+                                </div>
+                                <div class="question-actions">
+                                    {% if question_runtime.question_phase == 'prompt_visible' %}
+                                    <button class="btn btn-primary" id="startCluesBtn" data-question-id="{{ quiz.current_question.id }}" disabled aria-disabled="true">
+                                        <i data-lucide="play"></i>
+                                        HINWEISE STARTEN
+                                    </button>
+                                    {% endif %}
+                                    {% if question_runtime.question_phase == 'answering_open' %}
+                                    <button class="btn btn-warning" id="endQuestionBtn">
+                                        <i data-lucide="skip-forward"></i>
+                                        End Question Early
+                                    </button>
+                                    {% endif %}
                                 </div>
                             </div>
                         </div>
@@ -238,7 +224,7 @@
                             </div>
                             <div class="participant-info">
                                 <div class="participant-name">{{ participant.name }}</div>
-                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} pts</div>
+                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} P.</div>
                             </div>
                             <div class="participant-stats">
                                 <div class="accuracy-badge">{{ participant.get_accuracy_percentage }}%</div>
@@ -1041,7 +1027,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     this.applyCorrectedAnswer(data);
                     break;
                 case 'close_answer_approved':
-                    console.log('Close answer approved for', data.participant_name, '+', data.points_earned, 'pts');
+                    console.log('Close answer approved for', data.participant_name, '+', data.points_earned, 'P.');
                     break;
                     
                 case 'quiz_started':
@@ -1121,8 +1107,6 @@ document.addEventListener('DOMContentLoaded', function() {
                     this.startNextClueTimer(data.clue);
                     break;
                 case 'clue_sequence_completed':
-                    this.stopQuizTimer();
-                    this.setQuizTimer(0);
                     this.disableClueSending();
                     break;
                     
@@ -1497,7 +1481,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         startQuizTimer() {
-            if (this.currentClueHasNext && this.currentClueTimeLeft > 0) {
+            if (this.currentClueTimeLeft > 0) {
                 this.startCountdown(this.currentClueTimeLeft);
                 return;
             }
@@ -1514,6 +1498,7 @@ document.addEventListener('DOMContentLoaded', function() {
         setQuizTimer(totalSeconds) {
             const timerElement = document.getElementById('quizTimer');
             if (!timerElement) return;
+            timerElement.dataset.hostClockCaption = this.currentClueHasNext ? 'next-clue' : '';
             const safeSeconds = Math.max(0, parseInt(totalSeconds, 10) || 0);
             const minutes = Math.floor(safeSeconds / 60);
             const seconds = safeSeconds % 60;
@@ -1535,23 +1520,17 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         startNextClueTimer(clue) {
-            if (!clue || clue.has_next_clue !== true) {
-                this.currentClueHasNext = false;
-                this.currentClueTimeLeft = 0;
-                this.stopQuizTimer();
-                this.setQuizTimer(0);
-                return;
-            }
-
+            if (!clue) return;
             let timeLeft = parseInt(clue.duration, 10);
             if (clue.end_time) {
                 const endAt = new Date(clue.end_time);
+                const serverNow = Date.parse(clue.server_now);
                 if (!Number.isNaN(endAt.getTime())) {
-                    timeLeft = Math.max(0, Math.ceil((endAt.getTime() - Date.now()) / 1000));
+                    timeLeft = Math.max(0, Math.ceil((endAt.getTime() - (Number.isFinite(serverNow) ? serverNow : Date.now())) / 1000));
                 }
             }
 
-            this.currentClueHasNext = true;
+            this.currentClueHasNext = clue.has_next_clue === true;
             this.currentClueTimeLeft = Math.max(0, timeLeft || 0);
             this.startCountdown(this.currentClueTimeLeft);
         }
@@ -1586,66 +1565,10 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         renderLiveResponseState() {
-            const responsesContainer = document.getElementById('liveResponses');
-            if (!responsesContainer) return;
-
-            const responses = Array.from(this.liveResponseState.values()).sort((left, right) => {
-                return new Date(right.submitted_at || 0) - new Date(left.submitted_at || 0);
-            });
-            if (!responses.length) {
-                responsesContainer.innerHTML = `
-                    <div class="no-responses">
-                        <i data-lucide="clock"></i>
-                        <p>No responses yet. Send a question to see participant answers in real-time.</p>
-                    </div>
-                `;
-                const responseCount = document.getElementById('responseCount');
-                if (responseCount) responseCount.textContent = '0';
-                try { lucide.createIcons(); } catch(_) {}
-                return;
-            }
-
-            responsesContainer.innerHTML = responses.map((response) => {
-                const participantName = this.escapeHtml(response.participant_name || '');
-                const answerText = this.escapeHtml(response.answer_text || '');
-                const clueNumber = Number(response.submitted_clue_number || 0);
-                const timeTaken = (typeof response.time_taken === 'number' && response.time_taken > 0)
-                    ? `${response.time_taken.toFixed(1)}s`
-                    : '-';
-                const badge = response.is_correct
-                    ? `<span class="badge ${response.is_manual_override ? 'bg-info text-dark' : 'bg-success'} ms-1" style="font-size:0.7rem;">${response.is_manual_override ? 'Correct (manual)' : 'Correct'}</span>`
-                    : '<span class="badge bg-danger ms-1" style="font-size:0.7rem;">Wrong</span>';
-                const clueBadge = clueNumber > 0
-                    ? `<span class="badge bg-secondary ms-1" style="font-size:0.7rem;">Hint #${clueNumber}</span>`
-                    : '';
-                const promoteButton = response.can_mark_correct
-                    ? `<button class="btn btn-sm btn-outline-success promote-correct-btn" data-answer-id="${this.escapeHtml(response.answer_id)}">Mark correct</button>`
-                    : '';
-
-                return `
-                    <div class="response-item" data-answer-id="${this.escapeHtml(response.answer_id)}">
-                        <div class="response-avatar ${response.is_correct ? 'excellent' : 'poor'}">
-                            ${participantName.charAt(0).toUpperCase()}
-                        </div>
-                        <div class="response-content">
-                            <div class="response-name">${participantName}</div>
-                            <div class="response-details">
-                                <span class="response-answer">${answerText}</span>
-                                ${badge}
-                                ${clueBadge}
-                                &nbsp;+${response.points_earned || 0} pts
-                            </div>
-                        </div>
-                        <div class="response-meta">
-                            <div class="response-time">${timeTaken}</div>
-                            <div class="response-actions">${promoteButton}</div>
-                        </div>
-                    </div>
-                `;
-            }).join('');
-
-            const responseCount = document.getElementById('responseCount');
-            if (responseCount) responseCount.textContent = String(responses.length);
+            const responses = [...this.liveResponseState.values()];
+            HostResponseList.answers('clue_rush', document.getElementById('liveResponses'), responses);
+            const count = document.getElementById('responseCount');
+            if (count) count.textContent = String(responses.length);
         }
 
         addParticipant(participant) {
@@ -1667,7 +1590,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 </div>
                 <div class="participant-info">
                     <div class="participant-name">${this.escapeHtml(participant.name)}</div>
-                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} pts</div>
+                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} P.</div>
                 </div>
                 <div class="participant-stats">
                     <div class="accuracy-badge">0%</div>
@@ -1723,7 +1646,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div class="response-content">
                     <div class="response-name">${response.participant_name}</div>
                     <div class="response-details">
-                        Sent Answer: ${response.answer_text} • +${response.points_earned} pts
+                        Sent Answer: ${response.answer_text} • +${response.points_earned} P.
                     </div>
                 </div>
                 <div class="response-time">${response.time_taken ? response.time_taken.toFixed(1) + 's' : '-'}</div>
@@ -1844,7 +1767,7 @@ document.addEventListener('DOMContentLoaded', function() {
         updateParticipantScore(participantId, totalScore) {
             if (!participantId || typeof totalScore !== 'number') return;
             const scoreEl = document.getElementById(`score-${participantId}`);
-            if (scoreEl) scoreEl.textContent = `${totalScore} pts`;
+            if (scoreEl) scoreEl.textContent = `${totalScore} P.`;
             const editBtn = document.querySelector(`.edit-score-btn[data-participant-id="${participantId}"]`);
             if (editBtn) editBtn.dataset.currentScore = totalScore;
         }
@@ -2060,7 +1983,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 const el = document.getElementById('score-' + currentParticipantId);
-                if (el) el.textContent = data.new_score + ' pts';
+                if (el) el.textContent = data.new_score + ' P.';
                 const btn = document.querySelector(`.edit-score-btn[data-participant-id="${currentParticipantId}"]`);
                 if (btn) btn.dataset.currentScore = data.new_score;
                 bootstrap.Modal.getInstance(modal).hide();
@@ -2070,18 +1993,6 @@ document.addEventListener('DOMContentLoaded', function() {
         .finally(() => { this.disabled = false; });
     });
 })();
-</script>
-<script>
-document.querySelectorAll('.copy-lobby-btn-monitor').forEach(btn => {
-    btn.addEventListener('click', function() {
-        navigator.clipboard.writeText(this.dataset.url).then(() => {
-            const icon = this.querySelector('i');
-            icon.setAttribute('data-lucide', 'check');
-            lucide.createIcons();
-            setTimeout(() => { icon.setAttribute('data-lucide', 'copy'); lucide.createIcons(); }, 1500);
-        });
-    });
-});
 </script>
 
 {% with qb_game_key="clue_rush" qb_room_code=quiz.room_code qb_quiz=quiz %}

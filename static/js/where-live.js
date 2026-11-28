@@ -87,6 +87,21 @@
         el('revealExplanation').textContent = reveal ? q?.explanation || '' : '';
         map.update(state, {ownName: config.name, spectator: host, draft});
         if (host) {
+            const hostLayout = document.querySelector('[data-host-layout]');
+            if (hostLayout) {
+                hostLayout.dataset.hostScreen = q ? (reveal ? 'review' : 'question') : 'overview';
+                hostLayout.dataset.hostPhaseText = reveal ? 'Auflösung' : '';
+            }
+            if (el('whereHostResponses')) {
+                const submitted = new Map(state.answers.map(answer => [answer.participant_name, answer]));
+                HostResponseList.render(el('whereHostResponses'), state.participants.map(player => {
+                    const answer = submitted.get(player.name);
+                    return {name: player.name, state: answer ? 'submitted' : 'waiting',
+                        answer: answer ? `${Number(answer.latitude).toFixed(4)}, ${Number(answer.longitude).toFixed(4)}` : '',
+                        context: reveal && answer ? answer.formatted_distance : '',
+                        points: reveal && answer ? `${answer.points_earned} P.` : ''};
+                }));
+            }
             window.adminGameMonitor.isActive = status === 'active';
             el('responseCount').textContent = `${state.response_count} / ${state.participants.length} Antworten`;
             el('startQuizBtn').disabled = !!pendingStart || el('startQuizBtn').dataset.hostStartChecking === '1' || !['waiting', 'inactive'].includes(status);

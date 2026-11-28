@@ -6,8 +6,9 @@
 {% block page_title %}Who is That Quiz Monitor{% endblock %}
 {% block page_subtitle %}Real-time monitoring and control for your live photo identification quiz session{% endblock %}
 
+{% block pre_navbar %}{% endblock %}
 {% block content %}
-<div class="who-that-monitor-content host-monitor-content">
+<div class="who-that-monitor-content host-monitor-content" data-host-layout="who_that" data-host-game-label="Who is that" data-host-progress="{{ quiz_session.current_question_number|default:0 }} / {{ quiz.selected_questions.count }}">
     {% include 'includes/_unit_tutorial_notice.html' %}
     <!-- Quiz Status Header -->
     <div class="quiz-status-header mb-4">
@@ -24,15 +25,6 @@
                             <i data-lucide="clock"></i>
                             <span id="quizTimer">00:00</span>
                         </span>
-                        {% if lobby_url %}
-                        <span class="meta-item">
-                            <i data-lucide="link"></i>
-                            <a href="{{ lobby_url }}" target="_blank" style="font-size:0.85rem;word-break:break-all;">{{ lobby_url }}</a>
-                            <button class="btn btn-link btn-sm p-0 ms-1 copy-lobby-btn-monitor" title="Copy" data-url="{{ lobby_url }}" style="vertical-align:middle;">
-                                <i data-lucide="copy" style="width:13px;height:13px;"></i>
-                            </button>
-                        </span>
-                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -166,10 +158,10 @@
                     {% else %}
                         <!-- Question / Review Display -->
                         <div id="activeQuestion">
+                            {% if question_answering_open or not is_display_question_active %}
                             <div class="active-question-header">
-                                <h6>{% if is_display_question_active %}Current Question{% else %}Question Review{% endif %}</h6>
                                 {% if question_answering_open %}
-                                    <div class="question-timer">
+                                    <div class="question-timer ms-auto">
                                         <div class="timer-circle" id="questionTimerCircle">
                                         <span id="questionTimeLeft">{{ current_question_time_left|default_if_none:display_question.time_limit }}</span>
                                         </div>
@@ -178,11 +170,12 @@
                                     <span class="badge bg-secondary" id="questionEndedStatus">Question ended</span>
                                 {% endif %}
                             </div>
+                            {% endif %}
                             
                             <div class="current-question-content">
                                 <div class="current-question-image">
                                     {% if display_question.image %}
-                                        <img src="{{ display_question.image.url }}" alt="Current Question" class="active-question-img">
+                                        <img src="{{ display_question.image.url }}" alt="Bild zur Frage" class="active-question-img">
                                     {% else %}
                                         <div class="no-image-placeholder">
                                             <i data-lucide="image"></i>
@@ -288,7 +281,7 @@
                             </div>
                             <div class="participant-info">
                                 <div class="participant-name">{{ participant.name }}</div>
-                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} pts</div>
+                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} P.</div>
                                 <div class="participant-stats">
                                     <span class="correct-answers">{{ participant.correct_answers }}/{{ participant.questions_answered }}</span>
                                     <span class="accuracy-percent">{{ participant.get_accuracy_percentage }}%</span>
@@ -1668,7 +1661,7 @@ document.addEventListener('DOMContentLoaded', function() {
             });
 
             document.querySelectorAll(`.question-item[data-question-id="${normalizedId}"] .points-badge`).forEach(badge => {
-                badge.textContent = `${points} pts`;
+                badge.textContent = `${points} P.`;
             });
 
             const currentInput = document.getElementById('currentQuestionPointsInput');
@@ -1680,12 +1673,12 @@ document.addEventListener('DOMContentLoaded', function() {
             const scoringValue = document.getElementById('currentQuestionScoringValue');
             if (scoringValue && scoringValue.dataset.questionId === normalizedId) {
                 const timeLimit = scoringValue.dataset.timeLimit;
-                scoringValue.textContent = `${points} pts, ${timeLimit}s time limit`;
+                scoringValue.textContent = `${points} P., ${timeLimit}s time limit`;
             }
 
             updatedScores.forEach(item => {
                 const scoreEl = document.getElementById(`score-${item.participant_id}`);
-                if (scoreEl) scoreEl.textContent = `${item.total_score} pts`;
+                if (scoreEl) scoreEl.textContent = `${item.total_score} P.`;
                 const editBtn = document.querySelector(`.edit-score-btn[data-participant-id="${item.participant_id}"]`);
                 if (editBtn) editBtn.dataset.currentScore = item.total_score;
             });
@@ -1752,65 +1745,10 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         renderLiveResponseState() {
-            const responsesContainer = document.getElementById('liveResponses');
-            if (!responsesContainer) return;
-
-            const responses = Array.from(this.liveResponseState.values()).sort((left, right) => {
-                return new Date(right.submitted_at || 0) - new Date(left.submitted_at || 0);
-            });
-            if (!responses.length) {
-                responsesContainer.innerHTML = `
-                    <div class="no-responses">
-                        <i data-lucide="camera"></i>
-                        <p>No responses yet. Send a photo question to see participant answers in real-time.</p>
-                    </div>
-                `;
-                const responseCount = document.getElementById('responseCount');
-                if (responseCount) responseCount.textContent = '0';
-                try { lucide.createIcons(); } catch(_) {}
-                return;
-            }
-
-            responsesContainer.innerHTML = responses.map((response) => {
-                const participantName = this.escapeHtml(response.participant_name || '');
-                const answerText = this.escapeHtml(response.formatted_answer || response.user_answer || '');
-                const quality = response.is_correct
-                    ? (response.is_manual_override || response.accuracy_percentage >= 80 ? 'correct' : 'partial')
-                    : 'incorrect';
-                const timeTaken = (typeof response.time_taken === 'number' && response.time_taken > 0)
-                    ? `${response.time_taken.toFixed(1)}s`
-                    : '-';
-                const badge = response.is_correct
-                    ? `<span class="badge ${response.is_manual_override ? 'bg-info text-dark' : 'bg-success'} ms-1" style="font-size:0.7rem;">${response.is_manual_override ? 'Correct (manual)' : 'Correct'}</span>`
-                    : '<span class="badge bg-danger ms-1" style="font-size:0.7rem;">Wrong</span>';
-                const promoteButton = response.can_mark_correct
-                    ? `<button class="btn btn-sm btn-outline-success promote-correct-btn" data-answer-id="${this.escapeHtml(response.answer_id)}">Mark correct</button>`
-                    : '';
-                const matchQuality = this.escapeHtml(response.match_quality || '');
-
-                return `
-                    <div class="response-item" data-answer-id="${this.escapeHtml(response.answer_id)}">
-                        <div class="response-avatar ${quality}">
-                            ${participantName.charAt(0).toUpperCase()}
-                        </div>
-                        <div class="response-content">
-                            <div class="response-name">${participantName}</div>
-                            <div class="response-details">
-                                Answered: <span class="response-answer">"${answerText}"</span>
-                                ${badge}
-                                &nbsp;${matchQuality} • +${response.points_earned} pts
-                            </div>
-                        </div>
-                        <div class="response-meta">
-                            <div class="response-time">${timeTaken}</div>
-                            <div class="response-actions">${promoteButton}</div>
-                        </div>
-                    </div>
-                `;
-            }).join('');
-
-            const responseCount = document.getElementById('responseCount');
-            if (responseCount) responseCount.textContent = String(responses.length);
+            const responses = [...this.liveResponseState.values()];
+            HostResponseList.answers('who_that', document.getElementById('liveResponses'), responses);
+            const count = document.getElementById('responseCount');
+            if (count) count.textContent = String(responses.length);
         }
 
         addParticipant(participant) {
@@ -1833,7 +1771,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 </div>
                 <div class="participant-info">
                     <div class="participant-name">${this.escapeHtml(participant.name)}</div>
-                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} pts</div>
+                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} P.</div>
                     <div class="participant-stats">
                         <span class="correct-answers">0/0</span>
                         <span class="accuracy-percent">0%</span>
@@ -1889,7 +1827,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     <div class="response-details">
                         Answered: <span class="response-answer">"${response.user_answer}"</span> • 
                         ${response.is_correct ? '✓ Correct' : '✗ Incorrect'} • 
-                        ${response.match_quality} • +${response.points_earned} pts
+                        ${response.match_quality} • +${response.points_earned} P.
                     </div>
                 </div>
                 <div class="response-time">${response.time_taken ? response.time_taken.toFixed(1) + 's' : '-'}</div>
@@ -1928,7 +1866,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.renderLiveResponseState();
 
                 const scoreEl = document.getElementById(`score-${data.participant_id}`);
-                if (scoreEl) scoreEl.textContent = `${data.total_score} pts`;
+                if (scoreEl) scoreEl.textContent = `${data.total_score} P.`;
                 const editBtn = document.querySelector(`.edit-score-btn[data-participant-id="${data.participant_id}"]`);
                 if (editBtn) editBtn.dataset.currentScore = data.total_score;
             } catch (error) {
@@ -2130,7 +2068,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 const el = document.getElementById('score-' + currentParticipantId);
-                if (el) el.textContent = data.new_score + ' pts';
+                if (el) el.textContent = data.new_score + ' P.';
                 const btn = document.querySelector(`.edit-score-btn[data-participant-id="${currentParticipantId}"]`);
                 if (btn) btn.dataset.currentScore = data.new_score;
                 bootstrap.Modal.getInstance(modal).hide();
@@ -2140,18 +2078,6 @@ document.addEventListener('DOMContentLoaded', function() {
         .finally(() => { this.disabled = false; });
     });
 })();
-</script>
-<script>
-document.querySelectorAll('.copy-lobby-btn-monitor').forEach(btn => {
-    btn.addEventListener('click', function() {
-        navigator.clipboard.writeText(this.dataset.url).then(() => {
-            const icon = this.querySelector('i');
-            icon.setAttribute('data-lucide', 'check');
-            lucide.createIcons();
-            setTimeout(() => { icon.setAttribute('data-lucide', 'copy'); lucide.createIcons(); }, 1500);
-        });
-    });
-});
 </script>
 
 {% with qb_game_key="who_that" qb_room_code=quiz.room_code qb_quiz=quiz %}

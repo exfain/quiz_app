@@ -1,6 +1,7 @@
 from games_hub.quiz_rounds import current_round
 import json
 import uuid
+from autobahn.exception import Disconnected
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from django.db import transaction
@@ -52,6 +53,15 @@ from games_hub.unit_tutorial_runtime import (
 class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
     authoritative_game_key = 'quiz'
     authoritative_required_actions = frozenset({'participant_submit_answer'})
+
+    async def send(self, text_data=None, bytes_data=None, close=False):
+        try:
+            await super().send(text_data=text_data, bytes_data=bytes_data, close=close)
+        except Disconnected:
+            # A queued group event can beat websocket.disconnect after Daphne
+            # has closed the transport. Run the normal group/presence cleanup
+            # and StopConsumer instead of aborting the application with a log error.
+            await self.websocket_disconnect({'code': 1006})
 
     def public_question_number(self, session, hub_session_code=None):
         return public_question_number(session, self.room_code, hub_session_code)

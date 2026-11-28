@@ -1,8 +1,12 @@
 """Real content/planning/Hub/HTTP flow, independent Host, teams and spectator."""
+import os
+from pathlib import Path
+
 from django.urls import reverse
 from django.utils import timezone
 from games_hub import test_session_repairs_browser as browser
 from games_hub.models import HubSession,HubGameStep,HubParticipant
+from games_hub.playwright_e2e import desktop_host_phase_widths
 from .tests import Fixture
 from .models import Answer,Run
 
@@ -17,7 +21,8 @@ class TargetBrowserTests(browser.SessionBrowserBase):
         self.assertEqual(response.value.status,200,response.value.text())
 
     def exercise(self,mode):
-        host=self.page(reverse('target_game:manage')+f'?game={self.game.pk}',host=True,theme='vhs')
+        host=self.page(reverse('target_game:manage')+f'?game={self.game.pk}',host=True,
+            theme='standard' if mode=='simple' else 'vhs',viewport={'width':1440,'height':1000})
         host.locator('#game-form [name=scoring_mode]').select_option(mode)
         host.locator('#game-form [name=answer_seconds]').fill('12')
         with host.expect_navigation():host.locator('#game-form button').click()
@@ -48,7 +53,20 @@ class TargetBrowserTests(browser.SessionBrowserBase):
             page.wait_for_selector('#goal-form:not([hidden])');page.fill('#goal','3' if side==2 else '2');self.click_response(page,'#commit-goal')
             page.wait_for_selector('#goal-form[hidden]',state='attached')
         host.wait_for_selector('#start:not([disabled])');self.click_response(host,'#start')
-        for side,answers in enumerate((['Munich','Muenchen','Bärlin'],['Munich','Berlin'],['Hamburg'])):
+        phase = host.locator('.host-question-phase')
+        clock = phase.get_by_role('timer')
+        clock.wait_for()
+        self.assertAlmostEqual(*desktop_host_phase_widths(phase), delta=1)
+        label = phase.locator('.host-question-phase-label')
+        self.assertEqual(label.inner_text(), 'Antwortphase läuft')
+        self.assertEqual(label.evaluate("e => getComputedStyle(e).fontFamily"), '"QA Host Coolvetica", sans-serif')
+        self.assertRegex(clock.inner_text(), r'^00:[01]\d$')
+        self.assertEqual(clock.evaluate("e => getComputedStyle(e).fontFamily"), 'system-ui, sans-serif')
+        self.assertEqual(clock.evaluate("e => getComputedStyle(e).fontVariantNumeric"), 'tabular-nums')
+        if os.environ.get('QUIZ_QA_ROOT'):
+            phase.screenshot(
+                path=str(Path(os.environ['QUIZ_QA_ROOT']) / f'target-{mode}-timer.png'))
+        for side,answers in enumerate((['Munich','Muenchen','Unbekannte Stadt'],['Munich','Berlin'],['Hamburg'])):
             page=players[side];page.wait_for_selector('#answer:not([disabled])')
             for value in answers:
                 page.fill('#answer',value);self.click_response(page,'#commit-answer')
@@ -60,11 +78,13 @@ class TargetBrowserTests(browser.SessionBrowserBase):
         secret=frame.locator('#target-game').evaluate('async root=>(await fetch(root.dataset.api)).json()')
         self.assertNotIn('solutions',secret['round']);self.assertNotIn('teams',secret['round']);self.assertNotIn('own',secret['round'])
         host.wait_for_selector('#publish:not([hidden])',timeout=25000)
+        clock.wait_for(state='hidden')
         players[0].wait_for_function("document.getElementById('target-game').dataset.phase==='review'")
         self.assertTrue(players[0].locator('#answer').is_disabled())
-        self.assertIn('1 unterschiedliche richtige',host.inner_text('#corrections'))
-        answer_id=self.db(lambda:Answer.objects.get(text='Bärlin').pk)
-        host.get_by_label('Richtige Lösung für Bärlin').select_option('1')
+        self.assertIn('1 richtig / Ziel 2',host.locator('#corrections [data-participant="Team Alpha"] summary').inner_text())
+        answer_id=self.db(lambda:Answer.objects.get(text='Unbekannte Stadt').pk)
+        host.locator('#corrections details[data-participant="Team Alpha"] summary').click()
+        host.get_by_label('Richtige Lösung für Unbekannte Stadt').select_option('1')
         self.click_response(host,f'[data-answer-id="{answer_id}"]')
         host.wait_for_function("document.getElementById('corrections').textContent.includes('Hostkorrektur')")
         self.click_response(host,'#publish')

@@ -29,6 +29,7 @@ class HostQuestionSelectionContractTests(SimpleTestCase):
             'wann_war_das',
             'buzzer',
             'host_points',
+            'target',
         }
         self.assertEqual(
             classified | HubGameStep.DUEL_ONLY_GAME_KEYS,
@@ -97,8 +98,8 @@ class HostQuestionSelectionContractTests(SimpleTestCase):
         quiz = (REPO_ROOT / 'templates' / 'admin_dashboard' / 'quiz_monitor.html').read_text(
             encoding='utf-8'
         )
-        self.assertIn('ANTWORTEN ANZEIGEN', quiz)
-        self.assertIn('FRAGE FREIGEBEN', quiz)
+        self.assertIn('ANTWORTMÖGLICHKEITEN ANZEIGEN', quiz)
+        self.assertIn('ANTWORTPHASE STARTEN', quiz)
         for template_name in (
             'estimation_monitor.html',
             'blackjack_monitor.html',

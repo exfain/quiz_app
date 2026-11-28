@@ -501,7 +501,7 @@ class ActiveGameGuardTests(TransactionTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Set inactive')
+        self.assertContains(response, 'Spiel deaktivieren')
         self.assertContains(response, 'setInactiveBtn')
 
     def test_active_game_monitor_renders_leave_active_game_dialog(self):

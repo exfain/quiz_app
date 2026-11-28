@@ -2368,7 +2368,8 @@ class WhoThatHostManualCorrectTests(TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Question Review")
+        self.assertContains(response, '<span class="badge bg-secondary" id="questionEndedStatus">Question ended</span>', html=True)
+        self.assertNotContains(response, '<h6>Question Review</h6>', html=True)
         self.assertContains(response, "The question has ended. Live responses remain visible")
         self.assertContains(response, 'id="backToQuestionOverviewBtn"', html=False)
         self.assertContains(response, f"this.reviewQuestionId = Number('{question.id}') || null;")

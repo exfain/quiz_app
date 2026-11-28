@@ -398,8 +398,8 @@ def resolve_session_game_activation(
             HubGameParticipantSnapshot.create_for_step(target_step)
             _provision_target_game_participants(target_step, target_game)
         if target_needs_activation:
-            resuming_quiz = target_game_key in {'quiz', 'who', 'who_that', 'estimation', 'clue_rush', 'assign', 'sorting_ladder', 'wer_weiss_mehr', 'blackjack', 'buzzer', 'host_points'} and target_game.status == 'inactive' and target_game.started_at
-            if target_game_key in {'buzzer', 'host_points'} and target_game.active_hub_session_code != session.code:
+            resuming_quiz = target_game_key in {'quiz', 'where', 'who', 'who_that', 'estimation', 'clue_rush', 'assign', 'sorting_ladder', 'wer_weiss_mehr', 'blackjack', 'buzzer', 'host_points', 'wann_war_das', 'target'} and target_game.status == 'inactive' and target_game.started_at
+            if target_game_key in {'buzzer', 'host_points', 'where', 'wann_war_das', 'target'} and target_game.active_hub_session_code != session.code:
                 resuming_quiz = False
             if not resuming_quiz:
                 start_game_intro(session.code, target_game_key, target_room_code, step_id=target_step.pk)

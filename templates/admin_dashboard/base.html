@@ -18,12 +18,12 @@
     
     {% block extra_head %}{% endblock %}
 </head>
-<body class="qa-host-root">
+<body class="{% block body_class %}qa-host-root{% endblock %}">
     <!-- Admin Layout Container -->
     <div class="admin-layout">
         <!-- Main Content -->
         <main class="main-content" id="mainContent">
-            <a href="{% url 'target_game:manage' %}" class="btn">Zielansage verwalten</a>
+            {% block pre_navbar %}<a href="{% url 'target_game:manage' %}" class="btn">Zielansage verwalten</a>{% endblock %}
             <!-- Top Navbar -->
             <header class="navbar-top">
                 <div class="navbar-content">
@@ -32,11 +32,12 @@
                             <i data-lucide="brain-circuit" class="navbar-brand-icon"></i>
                             <span class="navbar-brand-text">QuizMaster</span>
                         </a>
-                        <div class="page-title">
+                        {% block navbar_page_context %}<div class="page-title">
                             <h1>{% block page_title %}Dashboard{% endblock %}</h1>
                             <p class="page-subtitle">{% block page_subtitle %}{% endblock %}</p>
-                        </div>
+                        </div>{% endblock %}
                     </div>
+                    {% block navbar_controls %}{% endblock %}
                 </div>
             </header>
 
@@ -348,6 +349,8 @@
                     setInactiveButton.classList.add('d-none');
                     return;
                 }
+                // Compact game headers use game status; unfinished content only governs the leave dialog.
+                if (document.querySelector('[data-host-layout], .quiz-monitor-pilot')) return;
                 setInactiveButton.classList.toggle('d-none', !isMonitorGameUnfinished());
             }
 
@@ -865,7 +868,7 @@
                 startButton.dataset.hostStartChecking = '1';
                 startButton.disabled = true;
                 try {
-                const resumingQuiz = ['quiz', 'where', 'who', 'who_that', 'estimation', 'clue_rush', 'assign', 'sorting_ladder', 'wer_weiss_mehr', 'blackjack', 'buzzer', 'host_points'].includes(context.gameKey)
+                const resumingQuiz = ['quiz', 'where', 'who', 'who_that', 'estimation', 'clue_rush', 'assign', 'sorting_ladder', 'wer_weiss_mehr', 'blackjack', 'buzzer', 'host_points', 'wann_war_das', 'target'].includes(context.gameKey)
                     && startButton.dataset.hostGameResume === 'true';
                 let presence;
                 try {
@@ -1336,6 +1339,10 @@
         }
     </style>
 
+    <link rel="stylesheet" href="{% static 'css/host-monitor-layout.css' %}">
+    <script src="{% static 'js/host-response-list.js' %}"></script>
+    <script src="{% static 'js/host-monitor-layout.js' %}"></script>
+    <script src="{% static 'js/host-question-list.js' %}"></script>
     {% block extra_js %}{% endblock %}
 
     {% include 'includes/accessibility_widget.html' %}

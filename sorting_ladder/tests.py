@@ -1195,9 +1195,9 @@ class SortingLadderMonitorTimerTest(TestCase):
 
         self.assertIn("const isLogged = !!entry.is_logged;", template_source)
         self.assertIn("const hasSelection = !!entry.has_selection || (!!entry.has_answered && !isLogged);", template_source)
-        self.assertIn("'badge badge-success'", template_source)
-        self.assertIn("'badge badge-warning'", template_source)
-        self.assertIn("const label = isLogged ? 'eingeloggt' : (hasSelection ? 'gegeben' : 'offen');", template_source)
+        self.assertIn("state: isLogged ? 'submitted' : hasSelection ? 'selected' : 'waiting'", template_source)
+        self.assertIn("context: isLogged ? 'eingeloggt' : hasSelection ? 'gegeben, noch nicht eingeloggt' : ''", template_source)
+        self.assertIn('HostResponseList.render(container, statuses.map', template_source)
 
 
 class SortingLadderRoundAnswerStatusScopeTest(TransactionTestCase):

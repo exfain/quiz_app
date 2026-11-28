@@ -6,8 +6,9 @@
 {% block page_title %}Who is Lying Monitor{% endblock %}
 {% block page_subtitle %}Real-time monitoring and control for your live lie detection quiz session{% endblock %}
 
+{% block pre_navbar %}{% endblock %}
 {% block content %}
-<div class="who-monitor-content host-monitor-content">
+<div class="who-monitor-content host-monitor-content" data-host-layout="who" data-host-game-label="Who is lying" data-host-progress="{{ quiz_session.current_question_number|default:0 }} / {{ quiz.selected_questions.count }}">
     {% include 'includes/_unit_tutorial_notice.html' %}
     <!-- Quiz Status Header -->
     <div class="quiz-status-header mb-4">
@@ -24,15 +25,6 @@
                             <i data-lucide="clock"></i>
                             <span id="quizTimer">00:00</span>
                         </span>
-                        {% if lobby_url %}
-                        <span class="meta-item">
-                            <i data-lucide="link"></i>
-                            <a href="{{ lobby_url }}" target="_blank" style="font-size:0.85rem;word-break:break-all;">{{ lobby_url }}</a>
-                            <button class="btn btn-link btn-sm p-0 ms-1 copy-lobby-btn-monitor" title="Copy" data-url="{{ lobby_url }}" style="vertical-align:middle;">
-                                <i data-lucide="copy" style="width:13px;height:13px;"></i>
-                            </button>
-                        </span>
-                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -171,7 +163,7 @@
                         <!-- Active Question Display -->
                         <div id="activeQuestion">
                             <div class="active-question-header">
-                                <h6>Current Set {{ host_question_number }}/{{ total_sets }}</h6>
+                                <p class="mb-0 fw-semibold" data-host-round-progress>Set {{ host_question_number }}/{{ total_sets }}</p>
                                     <div class="question-timer{% if not question_answering_open %} d-none{% endif %}" id="questionTimerWrapper">
                                         <div class="timer-circle" id="questionTimerCircle">
                                         <span id="questionTimeLeft">{{ current_question_time_left|default:0 }}</span>
@@ -279,7 +271,7 @@
                             </div>
                             <div class="participant-info">
                                 <div class="participant-name">{{ participant.name }}</div>
-                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} pts</div>
+                                <div class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} P.</div>
                             </div>
                             <div class="participant-status">
                                 <button class="btn btn-link btn-sm p-0 me-1 edit-score-btn" title="Set points manually"
@@ -937,6 +929,7 @@
 </style>
 
 <script src="{% static 'js/authoritative-game-state.js' %}"></script>
+{{ initial_live_responses|json_script:"initialHostResponses" }}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     // Save hub_session immediately for Back to Overview button
@@ -1635,10 +1628,18 @@ document.addEventListener('DOMContentLoaded', function() {
                 const inferredEliminated = rowText.includes('eliminated') || rowText.includes('ausgeschieden');
                 const prev = this.liveResponseState.get(name) || { answered: false, eliminated: false };
                 this.liveResponseState.set(name, {
-                    answered: !!prev.answered,
+                    ...prev, answered: !!prev.answered,
                     eliminated: !!(prev.eliminated || inferredEliminated),
                 });
             });
+            if (!this.initialResponsesLoaded) {
+                this.initialResponsesLoaded = true;
+                const initial = JSON.parse(document.getElementById('initialHostResponses').textContent);
+                for (const response of initial || []) {
+                    const previous = this.liveResponseState.get(response.participant_name) || {};
+                    this.liveResponseState.set(response.participant_name, {...previous, answered: true, response});
+                }
+            }
             this.renderLiveResponseState();
         }
 
@@ -1653,47 +1654,15 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         renderLiveResponseState() {
-            const responsesContainer = document.getElementById('liveResponses');
-            if (!responsesContainer) return;
-
-            const entries = Array.from(this.liveResponseState.entries());
-            if (!entries.length) {
-                responsesContainer.innerHTML = `
-                    <div class="no-responses">
-                        <i data-lucide="clock"></i>
-                        <p>No participant status available yet.</p>
-                    </div>
-                `;
-                const responseCount = document.getElementById('responseCount');
-                if (responseCount) responseCount.textContent = '0';
-                try { lucide.createIcons(); } catch(_) {}
-                return;
-            }
-
-            responsesContainer.innerHTML = '';
-            let answeredCount = 0;
-            entries.forEach(([participantName, state]) => {
-                const eliminated = !!state?.eliminated;
-                const answered = !eliminated && !!state?.answered;
-                if (answered) answeredCount += 1;
-
-                const quality = eliminated ? 'poor' : (answered ? 'excellent' : 'fair');
-                const detailText = eliminated ? 'Ausgeschieden' : (answered ? 'Antwort abgegeben' : 'Warte auf Antwort');
-
-                const row = document.createElement('div');
-                row.className = 'response-item';
-                row.innerHTML = `
-                    <div class="response-avatar ${quality}">${this.escapeHtml(participantName.charAt(0).toUpperCase())}</div>
-                    <div class="response-content">
-                        <div class="response-name">${this.escapeHtml(participantName)}</div>
-                        <div class="response-details">${detailText}</div>
-                    </div>
-                `;
-                responsesContainer.appendChild(row);
-            });
-
-            const responseCount = document.getElementById('responseCount');
-            if (responseCount) responseCount.textContent = `${answeredCount}/${entries.length}`;
+            const entries = [...this.liveResponseState.entries()];
+            HostResponseList.render(document.getElementById('liveResponses'), entries.map(([name, state]) => ({
+                name, state: state.eliminated ? 'eliminated' : state.answered ? 'submitted' : 'waiting',
+                answer: (state.response?.selected_liars_names || []).join(', '),
+                context: state.response?.correct_identifications != null ? `${state.response.correct_identifications}/${state.response.total_people} Zuordnungen` : '',
+                points: state.response?.points_earned != null ? `${state.response.points_earned} P.` : '',
+            })));
+            const count = document.getElementById('responseCount');
+            if (count) count.textContent = `${entries.filter(([,s]) => s.answered && !s.eliminated).length}/${entries.length}`;
         }
 
         escapeHtml(value) {
@@ -1724,7 +1693,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 </div>
                 <div class="participant-info">
                     <div class="participant-name">${safeName}</div>
-                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} pts</div>
+                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} P.</div>
                 </div>
                 <div class="participant-status">
                     <button class="btn btn-link btn-sm p-0 me-1 edit-score-btn" title="Set points manually"
@@ -1748,7 +1717,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const participantName = (response.participant_name || '').trim();
             if (!participantName) return;
             const prev = this.liveResponseState.get(participantName) || { answered: false, eliminated: false };
-            this.liveResponseState.set(participantName, { answered: true, eliminated: !!(prev.eliminated || response.is_eliminated) });
+            this.liveResponseState.set(participantName, { response, answered: true, eliminated: !!(prev.eliminated || response.is_eliminated) });
             this.renderLiveResponseState();
             return;
 
@@ -1773,7 +1742,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div class="response-content">
                     <div class="response-name">${response.participant_name}</div>
                     <div class="response-details">
-                        ${response.correct_identifications}/${response.total_people} correct • ${response.accuracy}% accuracy • +${response.points_earned} pts
+                        ${response.correct_identifications}/${response.total_people} correct • ${response.accuracy}% accuracy • +${response.points_earned} P.
                     </div>
                 </div>
                 <div class="response-time">${response.time_taken ? response.time_taken.toFixed(1) + 's' : '-'}</div>
@@ -1940,7 +1909,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 const el = document.getElementById('score-' + currentParticipantId);
-                if (el) el.textContent = data.new_score + ' pts';
+                if (el) el.textContent = data.new_score + ' P.';
                 const btn = document.querySelector(`.edit-score-btn[data-participant-id="${currentParticipantId}"]`);
                 if (btn) btn.dataset.currentScore = data.new_score;
                 bootstrap.Modal.getInstance(modal).hide();
@@ -1994,7 +1963,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 const el = document.getElementById('score-' + participantId);
-                if (el) el.textContent = data.new_score + ' pts';
+                if (el) el.textContent = data.new_score + ' P.';
                 const btn = document.querySelector(`.edit-score-btn[data-participant-id="${participantId}"]`);
                 if (btn) btn.dataset.currentScore = data.new_score;
                 bootstrap.Modal.getInstance(modal).hide();
@@ -2010,18 +1979,6 @@ document.addEventListener('DOMContentLoaded', function() {
         .finally(() => { this.disabled = false; });
     });
 })();
-</script>
-<script>
-document.querySelectorAll('.copy-lobby-btn-monitor').forEach(btn => {
-    btn.addEventListener('click', function() {
-        navigator.clipboard.writeText(this.dataset.url).then(() => {
-            const icon = this.querySelector('i');
-            icon.setAttribute('data-lucide', 'check');
-            lucide.createIcons();
-            setTimeout(() => { icon.setAttribute('data-lucide', 'copy'); lucide.createIcons(); }, 1500);
-        });
-    });
-});
 </script>
 
 {% with qb_game_key="who" qb_room_code=quiz.room_code qb_quiz=quiz %}

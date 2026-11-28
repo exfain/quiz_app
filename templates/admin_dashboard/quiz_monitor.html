@@ -6,103 +6,97 @@
 {% block page_title %}{% endblock %}
 {% block page_subtitle %}{% endblock %}
 
+
+{% block body_class %}qa-host-root quick-quiz-host-page{% endblock %}
+{% block pre_navbar %}{% endblock %}
+{% block navbar_page_context %}
+<div class="host-monitor-content quiz-navbar-identity host-layout-identity">
+    <div class="quiz-title-row">
+        <h1 class="quiz-title" data-quick-quiz-title>{{ quiz.title }}</h1>
+    </div>
+    <p class="quiz-type-label">Spieltyp: Quiz</p>
+</div>
+{% endblock %}
+{% block navbar_controls %}
+<div class="host-monitor-content quiz-header-actions quiz-navbar-controls host-layout-global-controls">
+    {% if quiz.status == 'waiting' or quiz.status == 'inactive' %}
+        <div class="quiz-start-controls">
+        {% if quiz.status == 'waiting' and quiz.tutorial_enabled %}
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="showTutorialToggle">
+                <label class="form-check-label" for="showTutorialToggle">Spielerläuterung anzeigen</label>
+            </div>
+        {% endif %}
+        {% if quiz.status == 'waiting' %}
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="playTutorialToggle">
+                <label class="form-check-label" for="playTutorialToggle">Tutorial spielen</label>
+            </div>
+        {% endif %}
+        </div>
+    {% endif %}
+
+    <button class="btn btn-outline-secondary" id="backToHubBtn" data-host-game-leave>
+        <i data-lucide="arrow-left"></i>
+        Zur Hubübersicht
+    </button>
+
+    <div class="quiz-running-controls" aria-label="Spielsteuerung">
+        <span id="statusBadge" class="status-badge status-{{ quiz.status }} host-layout-status" aria-label="Spielstatus">{{ quiz.get_status_display }}</span>
+        {% if quiz.status == 'waiting' or quiz.status == 'inactive' %}
+        <button class="btn btn-success" id="startQuizBtn" data-host-game-start data-host-game-resume="{% if quiz.status == 'inactive' and quiz.started_at %}true{% else %}false{% endif %}">
+            <i data-lucide="play"></i>
+            {% if quiz.status == 'inactive' %}Spiel reaktivieren{% else %}Spiel starten{% endif %}
+        </button>
+        {% endif %}
+        {% if quiz.status == 'active' %}
+        <button class="btn btn-outline-warning" id="setInactiveBtn">
+            <i data-lucide="pause-circle"></i> Spiel deaktivieren
+        </button>
+        <button class="btn btn-outline-danger" id="endQuizBtn">
+            <i data-lucide="square"></i> Spiel beenden
+        </button>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
 {% block content %}
 <div class="where-monitor-content host-monitor-content quiz-monitor-pilot">
-    <header class="quiz-status-header" aria-label="Quick Quiz Steuerung">
-        <div class="quiz-header-primary">
-            <div class="quiz-identity">
-                <div class="quiz-title-row">
-                    <h1 class="quiz-title" data-quick-quiz-title>{{ quiz.title }}</h1>
-                    <span class="status-badge status-{{ quiz.status }}">{{ quiz.get_status_display }}</span>
-                </div>
-                <p class="quiz-type-label">Spieltyp: Quiz</p>
-            </div>
 
-            <div class="quiz-header-context">
-                <div class="quiz-context-item{% if not host_active_question %} d-none{% endif %}" id="questionProgress">
-                    <span>Frage</span>
-                    <strong><span id="currentQuestionNumber">{{ host_question_number }}</span> / <span id="totalQuestionCount">{{ host_total_questions }}</span></strong>
-                </div>
-                <div class="quiz-context-item question-timer{% if not question_runtime.answering_allowed %} d-none{% endif %}" id="questionTimerWrapper">
-                    <span>Zeit verbleibend</span>
-                    <div class="timer-circle" id="questionTimerCircle">
-                        <span id="questionTimeLeft">{% firstof question_runtime.remaining_answer_time quiz.current_question.time_limit 0 %}</span>
-                    </div>
-                </div>
-                <span id="quizTimer" class="visually-hidden" aria-hidden="true">00:00</span>
-            </div>
-        </div>
-
-        <div class="quiz-header-actions">
-            {% if quiz.status == 'waiting' or quiz.status == 'inactive' %}
-                <div class="quiz-start-controls">
-                {% if quiz.status == 'waiting' and quiz.tutorial_enabled %}
-                    <div class="form-check form-switch mb-0">
-                        <input class="form-check-input" type="checkbox" id="showTutorialToggle">
-                        <label class="form-check-label" for="showTutorialToggle">Spielerläuterung anzeigen</label>
-                    </div>
-                {% endif %}
-                {% if quiz.status == 'waiting' %}
-                    <div class="form-check form-switch mb-0">
-                        <input class="form-check-input" type="checkbox" id="playTutorialToggle">
-                        <label class="form-check-label" for="playTutorialToggle">Tutorial spielen</label>
-                    </div>
-                {% endif %}
-                    <button class="btn btn-success" id="startQuizBtn" data-host-game-start data-host-game-resume="{% if quiz.status == 'inactive' and quiz.started_at %}true{% else %}false{% endif %}">
-                        <i data-lucide="play"></i>
-                        {% if quiz.status == 'inactive' %}Spiel reaktivieren{% else %}Spiel starten{% endif %}
-                    </button>
-                </div>
-            {% elif quiz.status == 'active' %}
-                <div class="quiz-running-controls">
-                    <button class="btn btn-outline-warning" id="setInactiveBtn">
-                        <i data-lucide="pause-circle"></i>
-                        Set inactive
-                    </button>
-                    <button class="btn btn-warning" id="endQuizBtn">
-                        <i data-lucide="square"></i>
-                        End Quiz
-                    </button>
-                </div>
-            {% endif %}
-            <button class="btn btn-outline-primary" id="showLeaderboardBtn">
-                <i data-lucide="trophy"></i>
-                Leaderboard einblenden
-            </button>
-            <button class="btn btn-outline-secondary" id="backToHubBtn" data-host-game-leave>
-                <i data-lucide="arrow-left"></i>
-                Back to Overview
-            </button>
-            {% if lobby_url %}
-            <div class="lobby-link-compact">
-                <span class="lobby-link-label"><i data-lucide="link"></i> Lobby-Link</span>
-                <a href="{{ lobby_url }}" target="_blank" rel="noopener" aria-label="Lobby-Link öffnen">Öffnen</a>
-                <button class="btn btn-link btn-sm copy-lobby-btn-monitor" title="Lobby-Link kopieren" data-url="{{ lobby_url }}">
-                    <i data-lucide="copy"></i>
-                    Kopieren
-                </button>
-            </div>
-            {% endif %}
-        </div>
-    </header>
 
     {% include 'includes/_unit_tutorial_notice.html' %}
 
     <div class="quiz-monitor-grid host-monitor-main{% if not host_active_question %} d-none{% endif %}" id="questionDetailScreen">
         <main class="quiz-primary-column host-monitor-live-column">
+            <div class="quiz-header-context quiz-question-context">
+                <span id="quizTimer" class="visually-hidden" aria-hidden="true">00:00</span>
+            </div>
             <section class="card question-panel host-monitor-current" aria-labelledby="questionPanelTitle">
-                <div class="card-header">
+                <div class="question-heading">
                     <h2 class="card-title mb-0" id="questionPanelTitle">
-                        <i data-lucide="circle-help"></i>
                         <span data-question-panel-title>Aktuelle Frage</span>
                     </h2>
+                    <div class="host-question-progress{% if not host_active_question and not prepared_question %} d-none{% endif %}" id="questionProgress">
+                        <span>Frage</span>
+                        <strong><span id="currentQuestionNumber">{% if prepared_question and not quiz.current_question %}{{ prepared_question_number }}{% else %}{{ host_question_number }}{% endif %}</span> / <span id="totalQuestionCount">{{ host_total_questions }}</span></strong>
+                    </div>
+                </div>
+                <div class="host-question-phase">
+                    <div class="host-question-phase-label" role="status">
+                        <strong id="hostPhaseLabel">Spielstand wird geladen</strong>
+                    </div>
+                    <div class="host-question-clock question-timer{% if not question_runtime.answering_allowed %} d-none{% endif %}" id="questionTimerWrapper" aria-label="Verbleibende Zeit">
+                        <div class="timer-circle" id="questionTimerCircle">
+                            <span id="questionTimeLeft">{% firstof question_runtime.remaining_answer_time quiz.current_question.time_limit 0 %}</span>
+                        </div>
+                    </div>
                 </div>
                 <div class="card-body">
                     <div id="currentQuestionBody" class="current-question-stage">
                         {% if quiz.current_question %}
                             <div id="activeQuestion">
                                 <div class="current-question-content">
-                                    <div class="current-question-number">Frage <span data-live-question-number>{{ host_question_number }}</span></div>
                                     <div class="question-text">{{ quiz.current_question.question_text }}</div>
                                     <div class="question-answers mt-2">
                                         {% if quiz.current_question.question_type == 'multiple_choice' %}
@@ -119,11 +113,10 @@
                         {% elif prepared_question %}
                             <div id="preparedQuestion" data-question-id="{{ prepared_question.id }}">
                                 <div class="current-question-content">
-                                    <div class="current-question-number">Frage {{ prepared_question_number }}</div>
                                     <div class="question-text">{{ prepared_question.question_text }}</div>
                                     <div class="question-meta mt-2">
                                         <span class="badge bg-secondary">{{ prepared_question.get_question_type_display }}</span>
-                                        <span class="badge bg-primary">{{ prepared_question.get_effective_max_points }} pts</span>
+                                        <span class="badge bg-primary">{{ prepared_question.get_effective_max_points }} P.</span>
                                     </div>
                                     <div class="question-answers mt-2">
                                         {% if prepared_question.question_type == 'multiple_choice' %}
@@ -148,81 +141,163 @@
                         {% endif %}
                     </div>
 
-                    <section class="live-responses-section" id="liveResponsesCard" aria-labelledby="liveResponsesTitle" style="{% if not quiz.current_question %}display:none;{% endif %}">
-                        <div class="live-responses-heading">
-                            <h3 id="liveResponsesTitle">
-                                <i data-lucide="activity"></i>
-                                Live Responses
-                            </h3>
-                            <span class="badge bg-secondary" id="responseCount">0</span>
-                        </div>
-                        <div id="liveResponses" class="live-responses">
-                            <div class="no-responses">
-                                <i data-lucide="map"></i>
-                                <p>No responses yet. Send a question to see participant geography guesses in real-time!</p>
-                            </div>
-                        </div>
-                    </section>
-                </div>
-            </section>
 
-            <section class="card question-actions-card host-monitor-actions" aria-labelledby="questionActionsTitle">
-                <div class="card-header">
-                    <h2 class="card-title mb-0" id="questionActionsTitle">
-                        <i data-lucide="mouse-pointer-click"></i>
-                        Aktionen
-                    </h2>
                 </div>
-                <div class="card-body question-actions-panel" id="questionActionsBody">
-                    <div class="question-actions">
-                        {% if quiz.current_question %}
-                            {% if question_runtime.question_phase == 'prompt_visible' %}
-                                {% if quiz.current_question.get_effective_question_type == 'short_answer' %}
-                                <button type="button" class="btn btn-primary" id="openAnsweringBtn" data-question-id="{{ quiz.current_question.id }}" disabled aria-disabled="true">FRAGE FREIGEBEN</button>
-                                {% else %}
-                                <button type="button" class="btn btn-primary" id="revealQuestionContentBtn" data-question-id="{{ quiz.current_question.id }}" disabled aria-disabled="true">ANTWORTEN ANZEIGEN</button>
-                                {% endif %}
-                            {% elif question_runtime.question_phase == 'content_visible' and quiz.current_question.question_type != 'multiple_choice' and quiz.current_question.question_type != 'true_false' %}
-                                <button type="button" class="btn btn-primary" id="openAnsweringBtn" data-question-id="{{ quiz.current_question.id }}">FRAGE FREIGEBEN</button>
-                            {% else %}
-                                <button class="btn btn-warning" id="endQuestionBtn">
-                                    <i data-lucide="skip-forward"></i>
-                                    End Question Early
-                                </button>
-                            {% endif %}
-                            <button class="btn btn-outline-secondary d-none" id="returnToQuestionOverviewBtn">
-                                <i data-lucide="arrow-left"></i>
-                                Back to Question Overview
-                            </button>
-                        {% elif prepared_question %}
-                            <div class="question-time-control mb-3">
-                                <label class="text-muted" for="preparedQuestionTime">Zeit in Sek.</label>
-                                <input id="preparedQuestionTime" type="number" class="form-control form-control-sm question-time-input" min="5" step="1" value="{{ prepared_question.time_limit }}">
-                            </div>
-                            <button type="button" class="btn btn-primary" id="sendPreparedQuestionBtn" data-question-id="{{ prepared_question.id }}">
-                                <i data-lucide="send"></i>
-                                FRAGE SENDEN
-                            </button>
-                            <button type="button" class="btn btn-outline-secondary" id="returnToQuestionOverviewBtn">
-                                <i data-lucide="arrow-left"></i>
-                                ZURUECK ZUR FRAGENUEBERSICHT
-                            </button>
-                        {% else %}
-                            <p class="question-actions-empty mb-0">Aktionen fuer eine gesendete Frage erscheinen hier.</p>
-                        {% endif %}
+                <section class="question-actions-card host-monitor-actions" aria-labelledby="questionActionsTitle">
+                    <div class="question-actions-heading">
+                        <h2 class="card-title mb-0" id="questionActionsTitle">
+                            Nächster Schritt
+                        </h2>
+                        <p class="quiz-phase-hint" id="hostPhaseHint">Der aktuelle Spielstand wird geladen.</p>
                     </div>
-                </div>
+                    <div class="question-actions-panel" id="questionActionsBody">
+                        <div class="question-actions">
+                            {% if quiz.current_question %}
+                                {% if question_runtime.question_phase == 'prompt_visible' %}
+                                    {% if quiz.current_question.get_effective_question_type == 'short_answer' %}
+                                    <button type="button" class="btn btn-primary" id="openAnsweringBtn" data-question-id="{{ quiz.current_question.id }}" disabled aria-disabled="true">ANTWORTPHASE STARTEN</button>
+                                    {% else %}
+                                    <button type="button" class="btn btn-primary" id="revealQuestionContentBtn" data-question-id="{{ quiz.current_question.id }}" disabled aria-disabled="true">ANTWORTMÖGLICHKEITEN ANZEIGEN</button>
+                                    {% endif %}
+                                {% elif question_runtime.question_phase == 'content_visible' and quiz.current_question.question_type != 'multiple_choice' and quiz.current_question.question_type != 'true_false' %}
+                                    <button type="button" class="btn btn-primary" id="openAnsweringBtn" data-question-id="{{ quiz.current_question.id }}">ANTWORTPHASE STARTEN</button>
+                                {% else %}
+                                    <button class="btn btn-warning" id="endQuestionBtn">
+                                        <i data-lucide="skip-forward"></i>
+                                        Frage vorzeitig beenden
+                                    </button>
+                                {% endif %}
+                                <button class="btn btn-outline-secondary d-none" id="returnToQuestionOverviewBtn">
+                                    <i data-lucide="arrow-left"></i>
+                                    Zur Fragenübersicht
+                                </button>
+                            {% elif prepared_question %}
+                                <div class="question-time-control mb-3">
+                                    <label class="text-muted" for="preparedQuestionTime">Zeit in Sek.</label>
+                                    <input id="preparedQuestionTime" type="number" class="form-control form-control-sm question-time-input" min="5" step="1" value="{{ prepared_question.time_limit }}">
+                                </div>
+                                <button type="button" class="btn btn-primary" id="sendPreparedQuestionBtn" data-question-id="{{ prepared_question.id }}">
+                                    <i data-lucide="send"></i>
+                                    FRAGE SENDEN
+                                </button>
+                                <button type="button" class="btn btn-outline-secondary" id="returnToQuestionOverviewBtn">
+                                    <i data-lucide="arrow-left"></i>
+                                    Zur Fragenübersicht
+                                </button>
+                            {% else %}
+                                <p class="question-actions-empty mb-0">Aktionen fuer eine gesendete Frage erscheinen hier.</p>
+                            {% endif %}
+                        </div>
+                    </div>
+                </section>
             </section>
         </main>
 
+        <aside class="quiz-responses-column host-monitor-responses" aria-labelledby="liveResponsesTitle">
+            <section class="card live-responses-section" id="liveResponsesCard" aria-labelledby="liveResponsesTitle">
+                <div class="card-header live-responses-heading">
+                    <h3 id="liveResponsesTitle">
+                        Eingegangene Antworten
+                    </h3>
+                    <span class="badge bg-secondary" id="responseCount">0</span>
+                    <span class="response-summary">/ <span id="responseTotal">{{ participant_count }}</span> eingeloggt</span>
+                </div>
+                <div id="liveResponses" class="card-body live-responses">
+                    <div class="no-responses">
+                        <p>Noch keine Abgabe zur aktuellen Frage.</p>
+                    </div>
+                </div>
+            </section>
+        </aside>
+    </div>
+
+    <div class="quiz-monitor-grid quiz-overview-grid{% if host_active_question %} d-none{% endif %}" id="quizOverviewScreen">
+        <section class="card quiz-question-list-card host-monitor-question-list{% if host_active_question %} d-none{% endif %}" id="questionSelection" aria-labelledby="questionListTitle">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h2 class="card-title mb-0" id="questionListTitle">
+                    Fragenliste
+                </h2>
+                <div class="quiz-overview-tools">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#questionBankModal">
+                        Fragensammlung
+                    </button>
+                </div>
+            </div>
+            <div class="card-body" data-host-question-selection>
+                <div class="question-list" id="availableQuestions">
+                    {% for question in available_questions %}
+                    <article class="question-item" data-question-id="{{ question.id }}" data-host-question-item data-host-question-text="{{ question.question_text|escape }}">
+                        <div class="question-content">
+                            <div class="question-index">Frage {{ forloop.counter }}</div>
+                            <div class="question-text" data-host-question-text-target>{{ question.question_text|truncatechars:120 }}</div>
+                            {% if question.question_type == 'multiple_choice' %}
+                            <div class="question-answers">
+                                {% if question.option_a %}<span class="answer-option {% if question.correct_answer == 'A' %}answer-correct{% endif %}"><strong>A</strong> {{ question.option_a }}</span>{% endif %}
+                                {% if question.option_b %}<span class="answer-option {% if question.correct_answer == 'B' %}answer-correct{% endif %}"><strong>B</strong> {{ question.option_b }}</span>{% endif %}
+                                {% if question.option_c %}<span class="answer-option {% if question.correct_answer == 'C' %}answer-correct{% endif %}"><strong>C</strong> {{ question.option_c }}</span>{% endif %}
+                                {% if question.option_d %}<span class="answer-option {% if question.correct_answer == 'D' %}answer-correct{% endif %}"><strong>D</strong> {{ question.option_d }}</span>{% endif %}
+                            </div>
+                            {% elif question.question_type == 'true_false' %}
+                            <div class="question-answers">
+                                <span class="answer-option {% if question.correct_answer == 'True' %}answer-correct{% endif %}"><strong>True</strong></span>
+                                <span class="answer-option {% if question.correct_answer == 'False' %}answer-correct{% endif %}"><strong>False</strong></span>
+                            </div>
+                            {% else %}
+                            <div class="question-answers">
+                                <span class="answer-option answer-correct"><strong>Antwort:</strong> {{ question.get_formatted_correct_answer }}</span>
+                            </div>
+                            {% endif %}
+                            <div class="question-meta">
+                                {% if question.hint_text %}
+                                    <span class="hint-indicator">
+                                        <i data-lucide="lightbulb"></i>
+                                        Has Hint
+                                    </span>
+                                {% endif %}
+                                {% if question.explanation %}
+                                    <span class="explanation-indicator">
+                                        <i data-lucide="info"></i>
+                                        Has Explanation
+                                    </span>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="question-item-controls">
+                            <div class="question-time-control">
+                                <label class="text-muted" for="questionTime{{ question.id }}">Zeit in Sek.</label>
+                                <input id="questionTime{{ question.id }}" type="number" class="form-control form-control-sm question-time-input" placeholder="Time (s)" min="5" step="1" value="{{ question.time_limit }}">
+                            </div>
+                            <button type="button" class="btn btn-secondary send-question-btn" data-question-id="{{ question.id }}" {% if quiz.status != 'active' %}disabled title="Start the quiz to send questions"{% endif %}>
+                                <i data-lucide="mouse-pointer-click"></i>
+                                FRAGE WÄHLEN
+                            </button>
+                        </div>
+                    </article>
+                    {% endfor %}
+                </div>
+                {% if not available_questions %}
+                    <div class="empty-state">
+                        <i data-lucide="inbox"></i>
+                        <h4>No Questions Available</h4>
+                        <p>Add some geography questions to get started!</p>
+                        <a href="{% url 'admin_dashboard:where_management' %}" class="btn btn-primary">
+                            <i data-lucide="plus"></i>
+                            Add Questions
+                        </a>
+                    </div>
+                {% endif %}
+            </div>
+        </section>
         <aside class="quiz-participant-column host-monitor-participants" aria-label="Teilnehmerstatus">
             <div class="card participants-panel">
-                <div class="card-header">
+                <div class="card-header host-layout-roster-header">
                     <h2 class="card-title mb-0">
-                        <i data-lucide="users"></i>
                         Teilnehmer (<span id="participantCount">{{ participant_count }}</span>)
                         <span class="visually-hidden" id="participantBadge" aria-hidden="true">{{ participant_count }}</span>
                     </h2>
+                    <button class="btn btn-outline-primary host-layout-leaderboard-toggle" id="showLeaderboardBtn">
+                        Rangliste einblenden
+                    </button>
                 </div>
                 <div class="card-body">
                     <div class="participants-list" id="participantsList">
@@ -230,10 +305,9 @@
                         <div class="participant-item" data-participant-name="{{ participant.name }}" data-participant-id="{{ participant.id }}">
                             <div class="participant-identity">
                                 <div class="participant-name">{{ participant.name }}</div>
-                                <span class="participant-response-status" data-participant-response-status>Offen</span>
                             </div>
                             <div class="participant-points">
-                                <span class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} pts</span>
+                                <span class="participant-score" id="score-{{ participant.id }}">{{ participant.total_score }} P.</span>
                                 <button class="btn btn-link btn-sm p-0 edit-score-btn" title="Punkte bearbeiten"
                                     data-participant-id="{{ participant.id }}"
                                     data-participant-name="{{ participant.name }}"
@@ -277,83 +351,6 @@
             </div>
         </aside>
     </div>
-
-    <section class="card quiz-question-list-card host-monitor-question-list{% if host_active_question %} d-none{% endif %}" id="questionSelection" aria-labelledby="questionListTitle">
-        <div class="card-header d-flex justify-content-between align-items-center">
-            <h2 class="card-title mb-0" id="questionListTitle">
-                <i data-lucide="list"></i>
-                Fragenliste
-            </h2>
-            <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#questionBankModal">
-                <i data-lucide="database" style="width:14px;height:14px;"></i>
-                Question Bank
-            </button>
-        </div>
-        <div class="card-body" data-host-question-selection>
-            <div class="question-list" id="availableQuestions">
-                {% for question in available_questions %}
-                <article class="question-item" data-question-id="{{ question.id }}" data-host-question-item data-host-question-text="{{ question.question_text|escape }}">
-                    <div class="question-content">
-                        <div class="question-index">Frage {{ forloop.counter }}</div>
-                        <div class="question-text" data-host-question-text-target>{{ question.question_text|truncatechars:120 }}</div>
-                        {% if question.question_type == 'multiple_choice' %}
-                        <div class="question-answers">
-                            {% if question.option_a %}<span class="answer-option {% if question.correct_answer == 'A' %}answer-correct{% endif %}"><strong>A</strong> {{ question.option_a }}</span>{% endif %}
-                            {% if question.option_b %}<span class="answer-option {% if question.correct_answer == 'B' %}answer-correct{% endif %}"><strong>B</strong> {{ question.option_b }}</span>{% endif %}
-                            {% if question.option_c %}<span class="answer-option {% if question.correct_answer == 'C' %}answer-correct{% endif %}"><strong>C</strong> {{ question.option_c }}</span>{% endif %}
-                            {% if question.option_d %}<span class="answer-option {% if question.correct_answer == 'D' %}answer-correct{% endif %}"><strong>D</strong> {{ question.option_d }}</span>{% endif %}
-                        </div>
-                        {% elif question.question_type == 'true_false' %}
-                        <div class="question-answers">
-                            <span class="answer-option {% if question.correct_answer == 'True' %}answer-correct{% endif %}"><strong>True</strong></span>
-                            <span class="answer-option {% if question.correct_answer == 'False' %}answer-correct{% endif %}"><strong>False</strong></span>
-                        </div>
-                        {% else %}
-                        <div class="question-answers">
-                            <span class="answer-option answer-correct"><strong>Antwort:</strong> {{ question.get_formatted_correct_answer }}</span>
-                        </div>
-                        {% endif %}
-                        <div class="question-meta">
-                            {% if question.hint_text %}
-                                <span class="hint-indicator">
-                                    <i data-lucide="lightbulb"></i>
-                                    Has Hint
-                                </span>
-                            {% endif %}
-                            {% if question.explanation %}
-                                <span class="explanation-indicator">
-                                    <i data-lucide="info"></i>
-                                    Has Explanation
-                                </span>
-                            {% endif %}
-                        </div>
-                    </div>
-                    <div class="question-item-controls">
-                        <div class="question-time-control">
-                            <label class="text-muted" for="questionTime{{ question.id }}">Zeit in Sek.</label>
-                            <input id="questionTime{{ question.id }}" type="number" class="form-control form-control-sm question-time-input" placeholder="Time (s)" min="5" step="1" value="{{ question.time_limit }}">
-                        </div>
-                        <button type="button" class="btn btn-secondary send-question-btn" data-question-id="{{ question.id }}" {% if quiz.status != 'active' %}disabled title="Start the quiz to send questions"{% endif %}>
-                            <i data-lucide="mouse-pointer-click"></i>
-                            FRAGE WÄHLEN
-                        </button>
-                    </div>
-                </article>
-                {% endfor %}
-            </div>
-            {% if not available_questions %}
-                <div class="empty-state">
-                    <i data-lucide="inbox"></i>
-                    <h4>No Questions Available</h4>
-                    <p>Add some geography questions to get started!</p>
-                    <a href="{% url 'admin_dashboard:where_management' %}" class="btn btn-primary">
-                        <i data-lucide="plus"></i>
-                        Add Questions
-                    </a>
-                </div>
-            {% endif %}
-        </div>
-    </section>
 </div>
 
 <style>
@@ -894,21 +891,110 @@
 }
 
 /* Quick Quiz host layout pilot. Game controls retain their existing hooks. */
-.quiz-monitor-pilot {
+.host-monitor-content.quiz-monitor-pilot {
+    --host-gap: 0.75rem;
     width: 100%;
     max-width: 1600px;
     margin: 0 auto;
     min-width: 0;
 }
 
-.quiz-monitor-pilot .quiz-status-header {
-    display: grid;
-    gap: 0.65rem;
-    margin-bottom: 1rem;
-    padding: 0.8rem 1rem;
-    background: var(--bg-primary);
-    border: 1px solid var(--border-color);
-    border-radius: var(--border-radius-lg);
+.quick-quiz-host-page .navbar-top {
+    height: auto;
+    min-height: var(--navbar-height);
+    padding-block: 0.65rem;
+}
+
+.quick-quiz-host-page .navbar-content {
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.quick-quiz-host-page .navbar-left {
+    flex: 1 1 20rem;
+    min-width: 0;
+}
+
+.quick-quiz-host-page .quiz-navbar-identity {
+    min-width: 0;
+}
+
+.quick-quiz-host-page .quiz-navbar-identity .quiz-title {
+    margin: 0;
+    font-size: clamp(1rem, 1.6vw, 1.35rem);
+    overflow-wrap: anywhere;
+}
+
+.quick-quiz-host-page .quiz-navbar-controls {
+    flex: 0 1 auto;
+    padding: 0;
+    margin: 0;
+    border: 0;
+}
+
+.quick-quiz-host-page .quiz-navbar-controls .quiz-running-controls {
+    margin-left: 0;
+    padding-left: 0.65rem;
+    border-left: 1px solid var(--border-color);
+}
+
+.quiz-monitor-pilot .quiz-question-context {
+    justify-content: center;
+    align-items: center;
+    min-height: 3.8rem;
+    gap: 1.5rem;
+}
+
+.quiz-monitor-pilot .quiz-question-context .quiz-context-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+    padding: 0;
+    background: transparent;
+    border: 0;
+}
+
+.quiz-monitor-pilot .quiz-question-context .quiz-context-item strong {
+    font-size: clamp(1.15rem, 1.8vw, 1.5rem);
+}
+
+.quiz-overview-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.45rem;
+}
+
+.quiz-monitor-pilot .quiz-overview-tools .btn {
+    padding: 0.32rem 0.55rem;
+    font-size: 0.8rem;
+}
+
+.quiz-overview-grid .host-monitor-question-list > .card-header {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.host-monitor-content.quiz-monitor-pilot #questionDetailScreen .card {
+    background: #eef1f6;
+    box-shadow: none;
+}
+
+.host-monitor-content.quiz-monitor-pilot #questionDetailScreen .card-header {
+    background: transparent;
+}
+
+.host-monitor-content.quiz-monitor-pilot[data-host-focus="question"] #questionDetailScreen .host-monitor-current,
+.host-monitor-content.quiz-monitor-pilot[data-host-focus="responses"] #liveResponsesCard {
+    background: #fff;
+    border-color: var(--primary-300);
+    box-shadow: 0 8px 28px rgba(79, 70, 229, 0.1);
+}
+
+.quiz-monitor-pilot[data-host-focus="question"] .question-heading,
+.quiz-monitor-pilot[data-host-focus="responses"] .live-responses-heading h3 {
+    color: var(--primary-600);
 }
 
 .quiz-header-primary,
@@ -948,7 +1034,33 @@
 .quiz-header-context {
     justify-content: flex-end;
     gap: 0.5rem;
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+}
+
+.quiz-phase-context strong {
+    font-size: 0.85rem;
+}
+
+.quiz-monitor-pilot .quiz-running-controls {
+    margin-left: auto;
+    padding-left: 0.75rem;
+    border-left: 1px solid var(--border-color);
+}
+
+.response-summary,
+.quiz-phase-hint {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+}
+
+.quiz-phase-hint {
+    margin: 0.3rem 0 0;
+    line-height: 1.35;
+}
+
+.quiz-question-list-card .quiz-phase-hint {
+    margin: 0 0 0.75rem;
 }
 
 .quiz-context-item {
@@ -1040,8 +1152,8 @@
 
 .quiz-primary-column {
     display: grid;
-    grid-template-rows: minmax(13rem, 1fr) auto;
-    gap: 1rem;
+    grid-template-rows: auto minmax(15rem, 1fr) auto;
+    gap: 0.75rem;
 }
 
 .quiz-primary-column,
@@ -1064,6 +1176,100 @@
 
 .host-monitor-current {
     height: 100%;
+}
+
+.quiz-monitor-pilot .question-heading {
+    border-bottom: 1px solid var(--border-color);
+    color: var(--text-primary);
+}
+
+.quiz-monitor-pilot .question-heading h2 {
+    font-size: 1.1rem;
+}
+
+.quiz-monitor-pilot .host-monitor-current > .card-body {
+    padding: 1rem 1.25rem 1.5rem;
+}
+
+.quiz-monitor-pilot .current-question-stage {
+    align-items: center;
+    justify-content: center;
+}
+
+.quiz-monitor-pilot .current-question-content {
+    max-width: 48rem;
+    margin-inline: auto;
+    text-align: center;
+}
+
+.quiz-monitor-pilot .current-question-content .question-meta {
+    justify-content: center;
+}
+
+.quiz-monitor-pilot .current-question-content .question-answers {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+    margin-inline: auto;
+}
+
+.quiz-monitor-pilot .current-question-content .question-answers:empty {
+    display: none;
+}
+
+.quiz-monitor-pilot .current-question-content .answer-option {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.6rem 0.75rem;
+    font-size: clamp(1.15rem, 1.6vw, 1.4rem);
+    line-height: 1.35;
+    text-align: left;
+    background: transparent;
+}
+
+.quiz-monitor-pilot .current-question-content .answer-option strong {
+    flex: 0 0 auto;
+    color: var(--primary-600);
+}
+
+.quiz-monitor-pilot .current-question-content .question-text {
+    font-size: clamp(1.75rem, 3vw, 2.75rem);
+    line-height: 1.15;
+    font-weight: 700;
+}
+
+.quiz-monitor-pilot .question-actions-heading {
+    padding: 0.25rem 0.15rem 0.6rem;
+    text-align: center;
+}
+
+.quiz-monitor-pilot .question-actions-heading h2 {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.quiz-monitor-pilot .question-actions-heading h2 svg {
+    width: 1rem;
+    height: 1rem;
+}
+
+.quiz-monitor-pilot .question-actions-panel {
+    padding: 0 0.15rem;
+}
+
+.quiz-monitor-pilot .host-monitor-actions .question-actions {
+    justify-content: center;
+}
+
+.quiz-monitor-pilot .quiz-overview-grid .question-item .question-content {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.quiz-monitor-pilot .quiz-overview-grid .question-item .question-meta,
+.quiz-monitor-pilot .quiz-overview-grid .question-item .question-answers {
+    grid-column: 1;
 }
 
 .quiz-monitor-pilot .host-monitor-current .card-body {
@@ -1125,6 +1331,10 @@
     align-items: center;
     gap: 0.4rem;
     font-size: 0.95rem;
+}
+
+.quiz-monitor-pilot .participants-panel > .card-header h2 {
+    display: block;
 }
 
 .quiz-monitor-pilot .card-header h2 svg {
@@ -1226,18 +1436,19 @@
 }
 
 .live-responses-section {
-    flex: 0 1 auto;
-    min-height: 0;
-    margin-top: 0.75rem;
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--border-color);
+    height: 100%;
+    margin: 0;
+}
+
+.quiz-responses-column {
+    min-width: 0;
 }
 
 .live-responses-heading {
     display: flex;
     align-items: center;
     gap: 0.45rem;
-    margin-bottom: 0.35rem;
+    flex-wrap: wrap;
 }
 
 .live-responses-heading h3 {
@@ -1257,9 +1468,9 @@
     height: 0.9rem;
 }
 
-.quiz-monitor-pilot .live-responses {
-    min-height: 2.5rem;
-    max-height: min(13vh, 7rem);
+.host-monitor-content.quiz-monitor-pilot #liveResponses {
+    min-height: 12rem;
+    max-height: min(42vh, 26rem);
 }
 
 .quiz-monitor-pilot .response-item {
@@ -1322,18 +1533,6 @@
     white-space: nowrap;
 }
 
-.participant-response-status {
-    display: block;
-    margin-top: 0.1rem;
-    color: var(--text-muted);
-    font-size: 0.72rem;
-}
-
-.participant-response-status.is-answered {
-    color: var(--success-700);
-    font-weight: 600;
-}
-
 .participant-points {
     display: flex;
     align-items: center;
@@ -1391,7 +1590,7 @@
 }
 
 @media (max-width: 767.98px) {
-    .quiz-monitor-pilot .quiz-status-header {
+    .host-monitor-content.quiz-monitor-pilot .quiz-status-header {
         padding: 0.75rem;
     }
 
@@ -1563,6 +1762,7 @@ document.addEventListener('DOMContentLoaded', function() {
             this.initializeLiveResponseState();
             this.startResponsesPolling();
             this.scheduleRevealQuestionAction();
+            this.renderHostGuidance();
         }
 
         startResponsesPolling() {
@@ -1578,9 +1778,11 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         fetchResponses() {
+            if (document.getElementById('questionDetailScreen').classList.contains('d-none')
+                || document.getElementById('preparedQuestion')) return;
             const hub = new URLSearchParams(window.location.search).get('hub_session');
             const suffix = hub ? `?hub_session=${encodeURIComponent(hub)}` : '';
-            fetch(`/admin-dashboard/api/quiz/{{ quiz.room_code }}/responses/${suffix}`)
+            return fetch(`/admin-dashboard/api/quiz/{{ quiz.room_code }}/responses/${suffix}`)
             .then(r => r.json())
             .then(data => {
                 if (data.success && data.responses) {
@@ -1783,6 +1985,42 @@ document.addEventListener('DOMContentLoaded', function() {
                 default:
                     console.warn('Unknown message type:', data.type);
             }
+            this.renderHostGuidance();
+        }
+
+        renderHostGuidance() {
+            // Presentation only: existing server-backed controls remain the
+            // sole action path, including their server-timed presentation.
+            let phase = 'overview';
+            const detail = document.getElementById('questionDetailScreen');
+            const review = document.getElementById('returnToQuestionOverviewBtn');
+            if (document.body.dataset.hostGameStatus === 'completed' || this.quizStatus === 'completed') phase = 'completed';
+            else if (!this.isActive) phase = this.quizStatus === 'inactive' ? 'inactive' : 'waiting';
+            else if (document.getElementById('preparedQuestion')) phase = 'prepared';
+            else if (detail && !detail.classList.contains('d-none')) {
+                if (review && !review.classList.contains('d-none') && document.getElementById('endQuestionBtn')?.disabled) phase = 'review';
+                else phase = ({prompt_visible: 'prompt', content_visible: 'options', answering_open: 'answering'})[this.questionPhase] || 'overview';
+                if (phase === 'answering' && document.getElementById('questionTimerWrapper')?.classList.contains('d-none')) phase = 'options';
+            }
+            const copy = {
+                waiting: ['Noch nicht gestartet', 'Quiz starten, dann eine Frage auswählen.'],
+                inactive: ['Spiel deaktiviert', 'Das Quiz kann über „Spiel reaktivieren“ fortgesetzt werden.'],
+                overview: ['Fragenübersicht', 'Eine Frage auswählen und ihre Vorschau prüfen.'],
+                prepared: ['Frage vorbereitet', 'Antwortzeit prüfen. „Frage senden“ zeigt zunächst die Frage auf den Geräten.'],
+                prompt: ['Frage wird gezeigt', 'Warte, bis die Frage erschienen ist. Danach kannst du den nächsten Schritt freigeben.'],
+                options: ['Antwortmöglichkeiten', 'Die Antwortmöglichkeiten werden aufgedeckt. Danach beginnt die Antwortzeit automatisch.'],
+                answering: ['Antwortphase läuft', 'Abgaben verfolgen. Die Frage endet mit der Frist oder über „Frage vorzeitig beenden“.'],
+                review: ['Auswertung', 'Antworten und Korrekturen prüfen. Danach über die Fragenübersicht die nächste Frage wählen.'],
+                completed: ['Quiz beendet', 'Die Ergebnisse sind veröffentlicht. Über die Hubübersicht geht es zum nächsten Spiel.'],
+            }[phase];
+            const root = document.querySelector('.quiz-monitor-pilot');
+            root.dataset.hostPhase = phase;
+            root.dataset.hostFocus = detail && !detail.classList.contains('d-none')
+                ? (['review', 'completed'].includes(phase) ? 'responses' : 'question') : 'overview';
+            const label = document.getElementById('hostPhaseLabel');
+            const hint = document.getElementById('hostPhaseHint');
+            if (label.textContent !== copy[0]) label.textContent = copy[0];
+            if (hint.textContent !== copy[1]) hint.textContent = copy[1];
         }
 
         applyAuthoritativeMetadata(data = {}) {
@@ -1888,13 +2126,13 @@ document.addEventListener('DOMContentLoaded', function() {
             
             // End Quiz button
             document.getElementById('endQuizBtn')?.addEventListener('click', () => {
-                if (confirm('Are you sure you want to end this quiz?')) {
+                if (confirm('Das gesamte Quiz beenden? Alle Teilnehmer sehen anschließend das Ergebnis.')) {
                     this.endQuiz();
                 }
             });
 
             document.getElementById('setInactive' + 'Btn')?.addEventListener('click', () => {
-                if (confirm('Do you want to set this game inactive and preserve its current progress?')) {
+                if (confirm('Das Spiel deaktivieren und den bisherigen Fortschritt erhalten?')) {
                     this.setInactive();
                 }
             });
@@ -1912,11 +2150,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (isVisible) {
                         this.websocket.send(JSON.stringify({ type: 'admin_hide_leaderboard' }));
                         btn.dataset.lbVisible = '0';
-                        btn.innerHTML = '<i data-lucide="trophy"></i> Leaderboard einblenden';
+                        btn.textContent = 'Rangliste einblenden';
                     } else {
                         this.websocket.send(JSON.stringify({ type: 'admin_show_leaderboard' }));
                         btn.dataset.lbVisible = '1';
-                        btn.innerHTML = '<i data-lucide="eye-off"></i> Leaderboard ausblenden';
+                        btn.textContent = 'Rangliste ausblenden';
                     }
                     try { lucide.createIcons(); } catch(_) {}
                 }
@@ -1936,12 +2174,12 @@ document.addEventListener('DOMContentLoaded', function() {
                     const button = e.currentTarget;
                     const questionId = button.dataset.questionId;
                     if (!this.isActive) {
-                        this.showHostError('Start the quiz before sending questions.');
+                        this.showHostError('Starte zuerst das Quiz, bevor du eine Frage sendest.');
                         return;
                     }
                     // Ask for confirmation if question was already sent
                     if (this.isQuestionSent(questionId)) {
-                        if (!confirm('This question has already been used. Do you want to select it again?')) {
+                        if (!confirm('Diese Frage wurde bereits gespielt. Möchtest du sie erneut auswählen?')) {
                             return;
                         }
                     }
@@ -2053,6 +2291,9 @@ document.addEventListener('DOMContentLoaded', function() {
             const actionsBody = document.getElementById('questionActionsBody');
             if (!body || !actionsBody || !question?.id) return;
             this.questionPhase = phase || this.questionPhase;
+            document.getElementById('questionDetailScreen').classList.remove('d-none');
+            document.getElementById('quizOverviewScreen').classList.add('d-none');
+            document.getElementById('questionSelection').classList.add('d-none');
             const questionText = this.escapeHtml(question.question_text || '');
             const questionType = this.escapeHtml(question.question_type || '');
             const points = Number(question.points || 0);
@@ -2076,26 +2317,25 @@ document.addEventListener('DOMContentLoaded', function() {
             let phaseAction = '';
             if (this.questionPhase === 'prompt_visible') {
                 phaseAction = question.question_type === 'short_answer'
-                    ? `<button type="button" class="btn btn-primary" id="openAnsweringBtn" data-question-id="${question.id}" disabled aria-disabled="true">FRAGE FREIGEBEN</button>`
-                    : `<button type="button" class="btn btn-primary" id="revealQuestionContentBtn" data-question-id="${question.id}" disabled aria-disabled="true">ANTWORTEN ANZEIGEN</button>`;
+                    ? `<button type="button" class="btn btn-primary" id="openAnsweringBtn" data-question-id="${question.id}" disabled aria-disabled="true">ANTWORTPHASE STARTEN</button>`
+                    : `<button type="button" class="btn btn-primary" id="revealQuestionContentBtn" data-question-id="${question.id}" disabled aria-disabled="true">ANTWORTMÖGLICHKEITEN ANZEIGEN</button>`;
             } else if (
                 this.questionPhase === 'content_visible'
                 && question.question_type !== 'multiple_choice'
                 && question.question_type !== 'true_false'
             ) {
-                phaseAction = `<button type="button" class="btn btn-primary" id="openAnsweringBtn" data-question-id="${question.id}">FRAGE FREIGEBEN</button>`;
+                phaseAction = `<button type="button" class="btn btn-primary" id="openAnsweringBtn" data-question-id="${question.id}">ANTWORTPHASE STARTEN</button>`;
             } else {
-                phaseAction = `<button type="button" class="btn btn-warning" id="endQuestionBtn"><i data-lucide="skip-forward"></i> End Question Early</button>`;
+                phaseAction = `<button type="button" class="btn btn-warning" id="endQuestionBtn"><i data-lucide="skip-forward"></i> Frage vorzeitig beenden</button>`;
             }
 
             body.innerHTML = `
                 <div id="activeQuestion">
                     <div class="current-question-content">
-                        <div class="current-question-number">Frage <span data-live-question-number>${this.currentQuestionNumber || ''}</span></div>
                         <div class="question-text">${questionText}</div>
                         <div class="question-meta mt-2">
                             <span class="badge bg-secondary">${questionType}</span>
-                            <span class="badge bg-primary">${points} pts</span>
+                            <span class="badge bg-primary">${points} P.</span>
                         </div>
                         <div class="question-answers mt-2">${answerMarkup}</div>
                     </div>
@@ -2106,7 +2346,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     ${phaseAction}
                     <button type="button" class="btn btn-outline-secondary d-none" id="returnToQuestionOverviewBtn">
                         <i data-lucide="arrow-left"></i>
-                        Back to Question Overview
+                        Zur Fragenübersicht
                     </button>
                 </div>
             `;
@@ -2127,6 +2367,7 @@ document.addEventListener('DOMContentLoaded', function() {
             clearInterval(this.questionTimer);
             if (this.questionPhase === 'answering_open') this.scheduleHostAnsweringStart();
             this.scheduleRevealQuestionAction();
+            this.renderHostGuidance();
             try { lucide.createIcons(); } catch(_) {}
         }
 
@@ -2176,6 +2417,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                 }
                 this.startQuestionTimer();
+                this.renderHostGuidance();
             };
             const remaining = this.remainingAnswerStartDelay();
             if (remaining <= 0) {
@@ -2462,8 +2704,15 @@ document.addEventListener('DOMContentLoaded', function() {
             if (timerWrapper) timerWrapper.style.display = 'none';
             const endBtn = document.getElementById('endQuestionBtn');
             const returnBtn = document.getElementById('returnToQuestionOverviewBtn');
-            if (endBtn) endBtn.disabled = true;
-            if (returnBtn) returnBtn.classList.remove('d-none');
+            if (endBtn) {
+                endBtn.disabled = true;
+                endBtn.classList.add('d-none');
+            }
+            if (returnBtn) {
+                returnBtn.classList.remove('d-none', 'btn-outline-secondary');
+                returnBtn.classList.add('btn-primary');
+            }
+            this.renderHostGuidance();
         }
 
         returnToQuestionOverview() {
@@ -2557,98 +2806,10 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         renderLiveResponseState() {
-            const responsesContainer = document.getElementById('liveResponses');
-            if (!responsesContainer) return;
-
-            const responses = Array.from(this.liveResponseState.values()).sort((left, right) => {
-                return new Date(right.submitted_at || 0) - new Date(left.submitted_at || 0);
-            });
-            if (!responses.length) {
-                responsesContainer.innerHTML = `
-                    <div class="no-responses">
-                        <i data-lucide="map"></i>
-                        <p>No responses yet. Send a question to see participant answers in real-time.</p>
-                    </div>
-                `;
-                const responseCount = document.getElementById('responseCount');
-                if (responseCount) responseCount.textContent = '0';
-                this.renderParticipantResponseStatuses([]);
-                try { lucide.createIcons(); } catch(_) {}
-                return;
-            }
-
-            responsesContainer.innerHTML = responses.map((response) => {
-                const participantName = this.escapeHtml(response.participant_name || '');
-                const answerText = this.escapeHtml(response.answer_text || '');
-                const quality = response.is_correct ? 'excellent' : 'poor';
-                const timeTaken = (typeof response.time_taken === 'number' && response.time_taken > 0)
-                    ? `${response.time_taken.toFixed(1)}s`
-                    : '-';
-                const badge = response.is_correct
-                    ? `<span class="badge ${response.is_manual_override ? 'bg-info text-dark' : 'bg-success'} ms-1" style="font-size:0.7rem;">${response.is_manual_override ? 'Correct (manual)' : 'Correct'}</span>`
-                    : '<span class="badge bg-danger ms-1" style="font-size:0.7rem;">Wrong</span>';
-                const promoteButton = response.can_mark_correct
-                    ? `<button class="btn btn-sm btn-outline-success promote-correct-btn" data-answer-id="${this.escapeHtml(response.answer_id)}">Mark correct</button>`
-                    : '';
-                const fieldResults = Array.isArray(response.field_results) ? response.field_results : [];
-                const fieldMarkup = fieldResults.length > 1
-                    ? `<div class="response-fields mt-2">
-                        ${fieldResults.map((field) => {
-                            const fieldCorrect = !!field.is_correct;
-                            const fieldBadge = fieldCorrect
-                                ? '<span class="badge bg-success ms-1" style="font-size:0.65rem;">Correct</span>'
-                                : '<span class="badge bg-danger ms-1" style="font-size:0.65rem;">Wrong</span>';
-                            const fieldButton = !fieldCorrect
-                                ? `<button class="btn btn-sm btn-outline-success promote-field-correct-btn ms-2" data-answer-id="${this.escapeHtml(response.answer_id)}" data-field-key="${this.escapeHtml(field.key || '')}">Mark field correct</button>`
-                                : '';
-                            return `<div class="response-field-row">
-                                <span class="fw-semibold">${this.escapeHtml(field.label || field.key || 'Answer')}</span>:
-                                <span>${this.escapeHtml(field.answer || '')}</span>
-                                ${fieldBadge}
-                                ${fieldButton}
-                            </div>`;
-                        }).join('')}
-                    </div>`
-                    : '';
-
-                return `
-                    <div class="response-item" data-answer-id="${this.escapeHtml(response.answer_id)}">
-                        <div class="response-avatar ${quality}">
-                            ${participantName.charAt(0).toUpperCase()}
-                        </div>
-                        <div class="response-content">
-                            <div class="response-name">${participantName}</div>
-                            <div class="response-details">
-                                <span class="response-answer">${answerText}</span>
-                                ${badge}
-                                &nbsp;+${response.points_earned} pts
-                                ${fieldMarkup}
-                            </div>
-                        </div>
-                        <div class="response-meta">
-                            <div class="response-time">${timeTaken}</div>
-                            <div class="response-actions">${promoteButton}</div>
-                        </div>
-                    </div>
-                `;
-            }).join('');
-
-            const responseCount = document.getElementById('responseCount');
-            if (responseCount) responseCount.textContent = String(responses.length);
-            this.renderParticipantResponseStatuses(responses);
-        }
-
-        renderParticipantResponseStatuses(responses = []) {
-            const answeredNames = new Set(
-                responses.map(response => String(response.participant_name || '')).filter(Boolean)
-            );
-            document.querySelectorAll('.participant-item').forEach((row) => {
-                const status = row.querySelector('[data-participant-response-status]');
-                if (!status) return;
-                const answered = answeredNames.has(String(row.dataset.participantName || ''));
-                status.textContent = answered ? 'Beantwortet' : 'Offen';
-                status.classList.toggle('is-answered', answered);
-            });
+            const responses = [...this.liveResponseState.values()];
+            HostResponseList.answers('quiz', document.getElementById('liveResponses'), responses);
+            const count = document.getElementById('responseCount');
+            if (count) count.textContent = String(responses.length);
         }
 
         async refreshParticipants() {
@@ -2682,10 +2843,9 @@ document.addEventListener('DOMContentLoaded', function() {
             participantEl.innerHTML = `
                 <div class="participant-identity">
                     <div class="participant-name">${participantName}</div>
-                    <span class="participant-response-status" data-participant-response-status>Offen</span>
                 </div>
                 <div class="participant-points">
-                    <span class="participant-score" id="score-${participant.id}">${participant.total_score || 0} pts</span>
+                    <span class="participant-score" id="score-${participant.id}">${participant.total_score || 0} P.</span>
                     <button class="btn btn-link btn-sm p-0 edit-score-btn" title="Punkte bearbeiten"
                         data-participant-id="${participant.id}"
                         data-participant-name="${participantName}"
@@ -2704,7 +2864,7 @@ document.addEventListener('DOMContentLoaded', function() {
         updateParticipantScore(participantId, totalScore) {
             if (participantId === undefined || participantId === null || totalScore === undefined || totalScore === null) return;
             const scoreEl = document.getElementById(`score-${participantId}`);
-            if (scoreEl) scoreEl.textContent = `${totalScore} pts`;
+            if (scoreEl) scoreEl.textContent = `${totalScore} P.`;
             const editBtn = document.querySelector(`.edit-score-btn[data-participant-id="${participantId}"]`);
             if (editBtn) editBtn.dataset.currentScore = totalScore;
         }
@@ -2757,10 +2917,12 @@ document.addEventListener('DOMContentLoaded', function() {
             const countElement = document.getElementById('participantCount');
             const badgeElement = document.getElementById('participantBadge');
             const activeElement = document.getElementById('activeUsers');
+            const responseTotal = document.getElementById('responseTotal');
             
             if (countElement) countElement.textContent = count;
             if (badgeElement) badgeElement.textContent = count;
             if (activeElement) activeElement.textContent = count;
+            if (responseTotal) responseTotal.textContent = count;
         }
         
         
@@ -2977,7 +3139,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 const scoreEl = document.getElementById('score-' + currentParticipantId);
-                if (scoreEl) scoreEl.textContent = data.new_score + ' pts';
+                if (scoreEl) scoreEl.textContent = data.new_score + ' P.';
                 const btn = document.querySelector(`.edit-score-btn[data-participant-id="${currentParticipantId}"]`);
                 if (btn) btn.dataset.currentScore = data.new_score;
                 bootstrap.Modal.getInstance(modal).hide();
@@ -2993,18 +3155,6 @@ document.addEventListener('DOMContentLoaded', function() {
         .finally(() => { this.disabled = false; });
     });
 })();
-</script>
-<script>
-document.querySelectorAll('.copy-lobby-btn-monitor').forEach(btn => {
-    btn.addEventListener('click', function() {
-        navigator.clipboard.writeText(this.dataset.url).then(() => {
-            const icon = this.querySelector('i');
-            icon.setAttribute('data-lucide', 'check');
-            lucide.createIcons();
-            setTimeout(() => { icon.setAttribute('data-lucide', 'copy'); lucide.createIcons(); }, 1500);
-        });
-    });
-});
 </script>
 
 {% with qb_game_key="quiz" qb_room_code=quiz.room_code qb_quiz=quiz %}

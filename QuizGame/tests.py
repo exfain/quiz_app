@@ -32,7 +32,7 @@ from games_hub.authoritative_state import (
     reveal_question_content,
 )
 from games_hub.models import GameRuntimeState, HubGameStep, HubGameTutorialRuntime, HubParticipant, HubSession
-from games_hub.playwright_e2e import install_browser_test_stubs, start_chromium_browser
+from games_hub.playwright_e2e import desktop_host_phase_widths, install_browser_test_stubs, start_chromium_browser
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime as activate_game_tutorial_runtime,
     mark_tutorial_completed as mark_game_tutorial_completed,
@@ -44,6 +44,7 @@ from games_hub.unit_tutorial_runtime import (
 )
 
 from .consumers import QuizConsumer
+from .browser_test_server import DrainingDaphneProcess
 from .models import Quiz, QuizAnswer, QuizParticipant, QuizQuestion, QuizSession
 from .presentation import (
     QUIZ_ANSWER_REVEAL_ANIMATION_MS,
@@ -1165,7 +1166,8 @@ class QuickQuizPreparedQuestionFlowTests(TransactionTestCase):
         self.assertEqual(response.context['prepared_question'], self.question)
         self.assertContains(response, 'id="questionDetailScreen"')
         self.assertContains(response, 'id="sendPreparedQuestionBtn"')
-        self.assertContains(response, 'ZURUECK ZUR FRAGENUEBERSICHT')
+        self.assertContains(response, 'id="returnToQuestionOverviewBtn"')
+        self.assertContains(response, 'Zur Fragenübersicht')
         self.assertContains(
             response,
             'host-monitor-question-list d-none" id="questionSelection"',
@@ -1683,6 +1685,7 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
     """Browser regression coverage for the real Quick Quiz host/player live flow."""
 
     TIMEOUT = 15_000
+    ProtocolServerProcess = DrainingDaphneProcess
 
     @classmethod
     def setUpClass(cls):
@@ -1784,12 +1787,11 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
         self._admin_login()
 
     def tearDown(self):
-        for page in (getattr(self, 'host_page', None), getattr(self, 'player_page', None)):
-            if page:
-                page.close()
-        for context in (getattr(self, 'host_context', None), getattr(self, 'player_context', None)):
-            if context:
-                context.close()
+        # Include secondary players/spectators registered via addCleanup too:
+        # unittest runs those cleanups only *after* tearDown.
+        for context in self._browser.contexts:
+            context.close()
+        self._server_process.wait_for_idle()
 
     def _instrument_page(self, label, page):
         page.on('console', lambda msg: self._record_console(label, msg))
@@ -2487,6 +2489,132 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
                 self.host_page.click('#returnToQuestionOverviewBtn')
         self._assert_no_browser_errors()
 
+    def test_host_guidance_follows_confirmed_flow_and_survives_reload(self):
+        monitor_url = (
+            f'{self.live_server_url}{reverse("admin_dashboard:quiz_monitor", args=[self.quiz.room_code])}'
+            f'?hub_session={self.session.code}'
+        )
+
+        def phase(expected):
+            self.host_page.wait_for_selector(
+                f'.quiz-monitor-pilot[data-host-phase="{expected}"]', timeout=self.TIMEOUT,
+            )
+            self.host_page.evaluate("""async () => {
+                await Promise.all(document.getAnimations()
+                    .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+                    .map(animation => animation.finished.catch(() => {})));
+            }""")
+            self.assertTrue(self.host_page.locator('.navbar-top [data-quick-quiz-title]').is_visible())
+            self.assertTrue(self.host_page.locator('.navbar-top #backToHubBtn').is_visible())
+            self.assertEqual(self.host_page.locator('.quiz-running-controls #statusBadge').count(), 1)
+            self.assertEqual(self.host_page.locator('.quiz-navbar-identity #statusBadge').count(), 0)
+            self.assertNotIn('Gesamtes Quiz', self.host_page.inner_text('.navbar-top'))
+            self.assertEqual(self.host_page.locator(
+                '.question-heading i, .question-heading svg, '
+                '.question-actions-heading i, .question-actions-heading svg, '
+                '.live-responses-heading i, .live-responses-heading svg, '
+                '#liveResponses .no-responses i, #liveResponses .no-responses svg'
+            ).count(), 0)
+            if expected == 'overview':
+                self.assertTrue(self.host_page.locator('.host-monitor-participants').is_visible())
+                self.assertTrue(self.host_page.locator('#liveResponsesCard').is_hidden())
+                self.assertTrue(self.host_page.locator('#showLeaderboardBtn').is_visible())
+                self.assertEqual(self.host_page.locator('.host-monitor-participants .card-header #showLeaderboardBtn').count(), 1)
+                self.assertEqual(self.host_page.locator('.participants-panel > .card-header svg, .participants-panel > .card-header i, #questionListTitle svg, #questionListTitle i').count(), 0)
+                self.assertNotIn('Offen', self.host_page.inner_text('.host-monitor-participants'))
+                self.assertNotIn('pts', self.host_page.inner_text('.host-monitor-participants'))
+                self.assertNotIn('Frage auswählen, Vorschau prüfen', self.host_page.inner_text('#quizOverviewScreen'))
+                self.assertEqual(self.host_page.locator('.lobby-link-compact').count(), 0)
+            elif expected in {'prepared', 'prompt', 'answering', 'review'}:
+                self.assertTrue(self.host_page.locator('.host-monitor-participants').is_hidden())
+                self.assertTrue(self.host_page.locator('#liveResponsesCard').is_visible())
+                self.assertTrue(self.host_page.locator('#showLeaderboardBtn').is_hidden())
+                self.assertEqual(self.host_page.locator('.lobby-link-compact').count(), 0)
+                expected_focus = 'responses' if expected == 'review' else 'question'
+                self.assertEqual(self.host_page.locator('.quiz-monitor-pilot').get_attribute('data-host-focus'), expected_focus)
+                colors = self.host_page.evaluate("""() => ({
+                    question: getComputedStyle(document.querySelector('.host-monitor-current')).backgroundColor,
+                    responses: getComputedStyle(document.getElementById('liveResponsesCard')).backgroundColor,
+                })""")
+                self.assertEqual(colors[expected_focus], 'rgb(255, 255, 255)')
+                other = 'question' if expected_focus == 'responses' else 'responses'
+                self.assertNotEqual(colors[other], colors[expected_focus])
+            elif expected == 'completed':
+                self.assertEqual(self.host_page.locator('.navbar-top #statusBadge').text_content(), 'Spiel beendet')
+            if os.environ.get('QUIZ_QA_ROOT'):
+                self.host_page.screenshot(
+                    path=str(Path(os.environ['QUIZ_QA_ROOT']) / f'quiz-host-{expected}.png'),
+                    full_page=True,
+                )
+
+        self.host_page.set_viewport_size({'width': 1366, 'height': 768})
+        self.host_page.goto(monitor_url)
+        phase('overview')
+        self.host_page.click('.send-question-btn')
+        self.host_page.wait_for_selector('#sendPreparedQuestionBtn', timeout=self.TIMEOUT)
+        phase('prepared')
+        self.assertIn('Antwortzeit prüfen', self.host_page.locator('#hostPhaseHint').inner_text())
+        self.host_page.click('#sendPreparedQuestionBtn')
+        self._wait_for_frame('host', 'received', 'question_started')
+        phase('prompt')
+        self.assertEqual(
+            self.host_page.locator('#revealQuestionContentBtn').inner_text(),
+            'ANTWORTMÖGLICHKEITEN ANZEIGEN',
+        )
+        self.host_page.wait_for_selector('#revealQuestionContentBtn:not([disabled])', timeout=self.TIMEOUT)
+        self.host_page.click('#revealQuestionContentBtn')
+        self._wait_for_frame('host', 'received', 'question_content_revealed')
+        phase('answering')
+        self.host_page.reload()
+        phase('answering')
+        self.assertEqual(self.host_page.locator('#hostPhaseLabel').inner_text(), 'Antwortphase läuft')
+        self.assertEqual(self.host_page.locator('#responseTotal').inner_text(), '1')
+
+        self.player_page.goto(
+            f'{self.live_server_url}{reverse("quiz:play", args=[self.quiz.room_code, self.participant.name])}'
+            f'?hub_session={self.session.code}'
+        )
+        self.player_page.wait_for_selector('.answer-option[data-value="A"]:not(.disabled)', timeout=self.TIMEOUT)
+        self.player_page.click('.answer-option[data-value="A"]')
+        self.player_page.click('#submitAnswerBtn')
+        self._wait_for_frame('player', 'received', 'answer_submitted')
+        self.host_page.wait_for_function(
+            "document.getElementById('responseCount').textContent === '1'", timeout=self.TIMEOUT,
+        )
+        self.assertEqual(self.host_page.locator('.response-answer').inner_text(), 'Answer A')
+        self.host_page.click('#endQuestionBtn')
+        self._wait_for_frame('host', 'received', 'question_ended')
+        phase('review')
+        self.assertTrue(self.host_page.locator('#endQuestionBtn').is_disabled())
+        self.assertTrue(self.host_page.locator('#endQuestionBtn').is_hidden())
+        self.assertTrue(self.host_page.locator('#returnToQuestionOverviewBtn').is_visible())
+        self.assertIn('btn-primary', self.host_page.locator('#returnToQuestionOverviewBtn').get_attribute('class'))
+        self.assertIn('Korrekturen prüfen', self.host_page.locator('#hostPhaseHint').inner_text())
+        self.host_page.click('#returnToQuestionOverviewBtn')
+        phase('overview')
+        # The responses endpoint intentionally retains the previous result.
+        # Preparing another question must not display that old answer as new.
+        self.client.force_login(self.user)
+        previous = self.client.get(
+            reverse('admin_dashboard:api_live_responses', args=[self.quiz.room_code]),
+            {'hub_session': self.session.code},
+        ).json()
+        self.assertEqual(len(previous['responses']), 1)
+        self.host_page.once('dialog', lambda dialog: dialog.accept())
+        self.host_page.click('.send-question-btn')
+        self.host_page.wait_for_selector('#sendPreparedQuestionBtn', timeout=self.TIMEOUT)
+        phase('prepared')
+        self.host_page.evaluate('window.adminGameMonitor.fetchResponses()')
+        self.assertEqual(self.host_page.locator('#responseCount').inner_text(), '0')
+        self.assertEqual(self.host_page.locator('#liveResponses .response-item').count(), 0)
+        self.host_page.click('#returnToQuestionOverviewBtn')
+        phase('overview')
+        self.host_page.once('dialog', lambda dialog: dialog.accept())
+        self.host_page.click('#endQuizBtn')
+        self._wait_for_frame('host', 'received', 'quiz_ended')
+        phase('completed')
+        self._assert_no_browser_errors()
+
     def test_host_layout_stays_compact_without_horizontal_overflow(self):
         self._activate_question_for_browser(self.question)
         monitor_url = (
@@ -2500,7 +2628,11 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
         for width, height in ((1920, 1080), (1366, 768), (1280, 720), (1024, 768)):
             with self.subTest(viewport=f'{width}x{height}'):
                 self.host_page.set_viewport_size({'width': width, 'height': height})
-                self.host_page.wait_for_timeout(100)
+                self.host_page.evaluate("""async () => {
+                    await Promise.all(document.getAnimations()
+                        .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+                        .map(animation => animation.finished.catch(() => {})));
+                }""")
                 metrics = self.host_page.evaluate("""
                     () => ({
                         scrollWidth: document.documentElement.scrollWidth,
@@ -2510,18 +2642,47 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
                 self.assertLessEqual(metrics['scrollWidth'], metrics['clientWidth'] + 1)
 
                 main_box = self.host_page.locator('.quiz-primary-column').bounding_box()
-                participant_box = self.host_page.locator('.quiz-participant-column').bounding_box()
+                response_box = self.host_page.locator('.host-monitor-responses').bounding_box()
                 action_box = self.host_page.locator('.question-actions-panel').bounding_box()
-                grid_box = self.host_page.locator('.quiz-monitor-grid').bounding_box()
+                grid_box = self.host_page.locator('#questionDetailScreen').bounding_box()
                 self.assertIsNotNone(main_box)
-                self.assertIsNotNone(participant_box)
+                self.assertIsNotNone(response_box)
                 self.assertIsNotNone(action_box)
                 self.assertIsNotNone(grid_box)
                 self.assertTrue(self.host_page.locator('.quiz-question-list-card').is_hidden())
-                self.assertGreater(participant_box['x'], main_box['x'])
+                self.assertGreater(response_box['x'], main_box['x'])
+                self.assertGreater(main_box['width'], response_box['width'])
+                self.assertTrue(self.host_page.locator('.host-monitor-participants').is_hidden())
                 self.assertLessEqual(action_box['y'] + action_box['height'], height + 1)
+                hierarchy = self.host_page.evaluate("""() => ({
+                    question: parseFloat(getComputedStyle(document.querySelector('#currentQuestionBody .question-text')).fontSize),
+                    title: parseFloat(getComputedStyle(document.querySelector('.quiz-title')).fontSize),
+                    option: parseFloat(getComputedStyle(document.querySelector('.current-question-content .answer-option')).fontSize),
+                    questionAlign: getComputedStyle(document.querySelector('.current-question-content')).textAlign,
+                    actionsBackground: getComputedStyle(document.querySelector('.host-monitor-actions')).backgroundColor,
+                    actionsShadow: getComputedStyle(document.querySelector('.host-monitor-actions')).boxShadow,
+                })""")
+                self.assertGreater(hierarchy['question'], hierarchy['title'])
+                self.assertGreaterEqual(hierarchy['option'], 18)
+                self.assertEqual(hierarchy['questionAlign'], 'center')
+                self.assertEqual(hierarchy['actionsBackground'], 'rgba(0, 0, 0, 0)')
+                self.assertEqual(hierarchy['actionsShadow'], 'none')
+                button_box = self.host_page.locator('#endQuestionBtn').bounding_box()
+                question_box = self.host_page.locator('.host-monitor-current').bounding_box()
+                self.assertTrue(self.host_page.locator('.quiz-question-context').is_hidden())
+                self.assertAlmostEqual(question_box['y'], response_box['y'], delta=1)
+                self.assertEqual(self.host_page.locator('.navbar-top #endQuizBtn').count(), 1)
+                self.assertAlmostEqual(
+                    button_box['x'] + button_box['width'] / 2,
+                    question_box['x'] + question_box['width'] / 2,
+                    delta=2,
+                )
+                if width == 1366 and os.environ.get('QUIZ_QA_ROOT'):
+                    output = Path(os.environ['QUIZ_QA_ROOT']) / 'host-gallery'
+                    output.mkdir(exist_ok=True)
+                    self.host_page.screenshot(path=str(output / 'quiz-question.png'), full_page=True)
 
-        participant_panel = self.host_page.locator('.quiz-participant-column').inner_text()
+        participant_panel = self.host_page.locator('.quiz-participant-column').text_content()
         self.assertNotIn('Answer A', participant_panel)
         self.assertEqual(self.host_page.locator('[data-quick-quiz-title]').count(), 1)
         self.assertEqual(self.host_page.locator('.quiz-type-label').inner_text(), 'Spieltyp: Quiz')
@@ -2533,7 +2694,7 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
             f'{reverse("admin_dashboard:quiz_monitor", args=[self.quiz.room_code])}'
             f'?hub_session={self.session.code}'
         )
-        self.host_page.set_viewport_size({'width': 1366, 'height': 768})
+        self.host_page.set_viewport_size({'width': 1440, 'height': 1000})
 
         def assert_layout_artifact(state_name):
             detail_visible = state_name != 'overview'
@@ -2553,8 +2714,10 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
                         detailHidden: document.querySelector('#questionDetailScreen').classList.contains('d-none'),
                         listHidden: document.querySelector('#questionSelection').classList.contains('d-none'),
                         current: document.querySelector('#questionDetailScreen').classList.contains('d-none') ? null : rect('.host-monitor-current'),
+                        prompt: rect('#currentQuestionBody'),
+                        phase: rect('.host-question-phase'),
                         actions: document.querySelector('#questionDetailScreen').classList.contains('d-none') ? null : rect('.host-monitor-actions'),
-                        participants: document.querySelector('#questionDetailScreen').classList.contains('d-none') ? null : rect('.host-monitor-participants'),
+                        responses: document.querySelector('#questionDetailScreen').classList.contains('d-none') ? null : rect('.host-monitor-responses'),
                         scrollWidth: document.documentElement.scrollWidth,
                         clientWidth: document.documentElement.clientWidth,
                     };
@@ -2563,8 +2726,15 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
             self.assertEqual(geometry['detailHidden'], not detail_visible, state_name)
             self.assertEqual(geometry['listHidden'], detail_visible, state_name)
             if detail_visible:
-                self.assertGreater(geometry['participants']['x'], geometry['current']['x'], state_name)
-                self.assertGreaterEqual(geometry['actions']['y'], geometry['current']['bottom'] - 1, state_name)
+                self.assertGreater(geometry['responses']['x'], geometry['current']['x'], state_name)
+                self.assertGreaterEqual(geometry['prompt']['y'], geometry['phase']['bottom'] - 1, state_name)
+                self.assertGreaterEqual(geometry['actions']['y'], geometry['prompt']['bottom'] - 1, state_name)
+                self.assertLessEqual(geometry['actions']['bottom'], geometry['current']['bottom'] + 1, state_name)
+                self.assertTrue(self.host_page.locator('.host-monitor-participants').is_hidden())
+                self.assertTrue(self.host_page.locator('#liveResponsesCard').is_visible())
+            else:
+                self.assertTrue(self.host_page.locator('.host-monitor-participants').is_visible())
+                self.assertTrue(self.host_page.locator('#liveResponsesCard').is_hidden())
             self.assertLessEqual(geometry['scrollWidth'], geometry['clientWidth'] + 1, state_name)
             self.assertGreater(len(self.host_page.screenshot(full_page=True)), 10_000, state_name)
 
@@ -2620,6 +2790,16 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
         self.assertEqual(self.host_page.locator('#openAnsweringBtn').count(), 0)
         self.host_page.wait_for_selector('#endQuestionBtn', timeout=self.TIMEOUT)
         self.host_page.wait_for_selector('#questionTimerWrapper:not(.d-none)', timeout=self.TIMEOUT)
+        phase = self.host_page.locator('.host-question-phase')
+        clock = phase.get_by_role('timer')
+        clock.wait_for(timeout=self.TIMEOUT)
+        self.assertAlmostEqual(*desktop_host_phase_widths(phase), delta=1)
+        self.assertRegex(clock.inner_text(), r'^\d{2,}:[0-5]\d$')
+        self.assertEqual(clock.evaluate("node => getComputedStyle(node).fontFamily"), 'system-ui, sans-serif')
+        self.assertEqual(clock.evaluate("node => getComputedStyle(node).fontVariantNumeric"), 'tabular-nums')
+        if os.environ.get('QUIZ_QA_ROOT'):
+            phase.screenshot(
+                path=str(Path(os.environ['QUIZ_QA_ROOT']) / 'quiz-timer.png'))
         assert_layout_artifact('answering')
         self._assert_no_browser_errors()
 
@@ -3517,6 +3697,12 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
                 )),
                 {self.participant.name: 1, name: 1},
             )
+            self.assertTrue(self.host_page.locator('#showLeaderboardBtn').is_hidden())
+            self.host_page.click('#endQuestionBtn')
+            self._wait_for_frame('host', 'received', 'question_ended')
+            self.host_page.wait_for_selector('#returnToQuestionOverviewBtn:not(.d-none)', timeout=self.TIMEOUT)
+            self.host_page.click('#returnToQuestionOverviewBtn')
+            self.host_page.wait_for_selector('#showLeaderboardBtn', timeout=self.TIMEOUT)
             self.host_page.click('#showLeaderboardBtn')
             self._wait_for_frame('player2', 'received', 'show_leaderboard')
             second_page.wait_for_function(
@@ -3717,9 +3903,22 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
         self.host_page.click('.promote-correct-btn')
         self._wait_for_frame('host', 'received', 'answer_corrected')
         self.host_page.wait_for_function(
-            "() => document.querySelector('#liveResponses')?.textContent.includes('Correct (manual)')",
+            "() => document.querySelector('#liveResponses')?.textContent.includes('manuell korrigiert') && !!document.querySelector('#liveResponses [data-status=correct]')",
             timeout=self.TIMEOUT,
         )
+        # Polling must not repeatedly fade an already accepted response out.
+        self.assertEqual(self.host_page.locator('#liveResponses .host-response-item').first.evaluate(
+            'e => getComputedStyle(e).animationName'), 'none')
+        if os.environ.get('QUIZ_QA_ROOT'):
+            output = Path(os.environ['QUIZ_QA_ROOT']) / 'host-gallery'
+            output.mkdir(exist_ok=True)
+            self.host_page.evaluate("""async () => {
+                await document.fonts.ready;
+                await Promise.all(document.getAnimations()
+                    .filter(a => a.effect?.getTiming().iterations !== Infinity)
+                    .map(a => a.finished.catch(() => {})));
+            }""")
+            self.host_page.screenshot(path=str(output / 'quiz-corrected-response.png'), full_page=True)
         self.player_page.wait_for_timeout(500)
         self.assertEqual(
             ''.join(self.player_page.locator(score_selector).inner_text().split()),

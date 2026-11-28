@@ -6,8 +6,9 @@
 {% block page_title %}Sorting Ladder Monitor{% endblock %}
 {% block page_subtitle %}Real-time monitoring and control for your live Sorting Ladder quiz{% endblock %}
 
+{% block pre_navbar %}{% endblock %}
 {% block content %}
-<div class="where-monitor-content host-monitor-content">
+<div class="where-monitor-content host-monitor-content" data-host-layout="sorting_ladder" data-host-game-label="Sorting Ladder" data-host-progress="Set {{ session.current_set_number|default:0 }} / {{ quiz.selected_questions.count }}">
     {% include 'includes/_unit_tutorial_notice.html' %}
     <!-- Quiz Status Header -->
     <div class="quiz-status-header mb-4">
@@ -20,15 +21,6 @@
                             <i data-lucide="users"></i>
                             <span id="participantCount">{{ participant_count }}</span> Participants
                         </span>
-                        {% if lobby_url %}
-                        <span class="meta-item">
-                            <i data-lucide="link"></i>
-                            <a href="{{ lobby_url }}" target="_blank" style="font-size:0.85rem;word-break:break-all;">{{ lobby_url }}</a>
-                            <button class="btn btn-link btn-sm p-0 ms-1 copy-lobby-btn-monitor" title="Copy" data-url="{{ lobby_url }}" style="vertical-align:middle;">
-                                <i data-lucide="copy" style="width:13px;height:13px;"></i>
-                            </button>
-                        </span>
-                        {% endif %}
                     </div>
                 </div>
             </div>
@@ -169,8 +161,7 @@
                              data-question-visible-at="{{ question_runtime.question_visible_at|default:'' }}"
                              data-reveal-ready-at="{% if sorting_reveal_ready_at %}{{ sorting_reveal_ready_at|date:'c' }}{% endif %}"
                              data-server-now="{{ question_runtime.server_now|default:'' }}">
-                            <div class="active-question-header">
-                                <h6>Current Question</h6>
+                            <div class="active-question-header justify-content-end border-0 p-0 m-0">
                                 <div class="question-timer" id="questionTimerWrapper" {% if question_runtime.question_phase != 'answering_open' %}style="display:none;"{% endif %}>
                                     <div class="timer-circle" id="hostTimerCircle">
                                         <span id="hostTimeLeft">{{ current_round_time_left }}</span>
@@ -263,7 +254,7 @@
                             <div class="participant-info">
                                 <div class="participant-name">{{ participant.name }}</div>
                                 <div class="participant-score">{{ participant.rounds_survived }} rounds</div>
-                                <div class="participant-score" id="score-{{ participant.id }}" style="font-size:0.75rem;color:#6c757d;">{{ participant.total_score }} pts</div>
+                                <div class="participant-score" id="score-{{ participant.id }}" style="font-size:0.75rem;color:#6c757d;">{{ participant.total_score }} P.</div>
                             </div>
                             <div class="participant-stats">
                                 <div class="accuracy-badge">
@@ -1715,23 +1706,13 @@ document.addEventListener('DOMContentLoaded', function() {
 
             const answeredCount = statuses.filter((entry) => !!entry.has_answered).length;
             const loggedCount = statuses.filter((entry) => !!entry.is_logged).length;
-            const rows = statuses.map((entry) => {
+            HostResponseList.render(container, statuses.map(entry => {
                 const isLogged = !!entry.is_logged;
                 const hasSelection = !!entry.has_selection || (!!entry.has_answered && !isLogged);
-                const label = isLogged ? 'eingeloggt' : (hasSelection ? 'gegeben' : 'offen');
-                const badgeClass = isLogged
-                    ? 'badge badge-success'
-                    : hasSelection
-                        ? 'badge badge-warning'
-                        : 'badge bg-secondary';
-                return `
-                    <div class="d-flex justify-content-between align-items-center py-1">
-                        <strong>${entry.participant_name}</strong>
-                        <span class="${badgeClass}">${label}</span>
-                    </div>
-                `;
-            });
-            container.innerHTML = rows.join('');
+                return {name: entry.participant_name,
+                    state: isLogged ? 'submitted' : hasSelection ? 'selected' : 'waiting',
+                    context: isLogged ? 'eingeloggt' : hasSelection ? 'gegeben, noch nicht eingeloggt' : ''};
+            }));
             if (responseCount) responseCount.textContent = `${answeredCount}/${statuses.length}`;
             this.allAnswersInRound = answeredCount === statuses.length;
             this.updateQuestionActionLabels();
@@ -1846,7 +1827,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 </div>
                 <div class="participant-info">
                     <div class="participant-name">${participant.name}</div>
-                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} pts</div>
+                    <div class="participant-score" id="score-${participant.id}">${participant.total_score || 0} P.</div>
                 </div>
                 <div class="participant-stats">
                     <div class="accuracy-badge">0%</div>
@@ -1896,7 +1877,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 <div class="response-content">
                     <div class="response-name">${response.participant_name}</div>
                     <div class="response-details">
-                        Sent Answer: ${response.answer_text} • +${response.points_earned} pts
+                        Sent Answer: ${response.answer_text} • +${response.points_earned} P.
                     </div>
                 </div>
                 <div class="response-time">${response.time_taken ? response.time_taken.toFixed(1) + 's' : '-'}</div>
@@ -2090,7 +2071,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 const el = document.getElementById('score-' + currentParticipantId);
-                if (el) el.textContent = data.new_score + ' pts';
+                if (el) el.textContent = data.new_score + ' P.';
                 const btn = document.querySelector(`.edit-score-btn[data-participant-id="${currentParticipantId}"]`);
                 if (btn) btn.dataset.currentScore = data.new_score;
                 bootstrap.Modal.getInstance(modal).hide();
@@ -2100,18 +2081,6 @@ document.addEventListener('DOMContentLoaded', function() {
         .finally(() => { this.disabled = false; });
     });
 })();
-</script>
-<script>
-document.querySelectorAll('.copy-lobby-btn-monitor').forEach(btn => {
-    btn.addEventListener('click', function() {
-        navigator.clipboard.writeText(this.dataset.url).then(() => {
-            const icon = this.querySelector('i');
-            icon.setAttribute('data-lucide', 'check');
-            lucide.createIcons();
-            setTimeout(() => { icon.setAttribute('data-lucide', 'copy'); lucide.createIcons(); }, 1500);
-        });
-    });
-});
 </script>
 
 {% with qb_game_key="sorting_ladder" qb_room_code=quiz.room_code qb_quiz=quiz %}

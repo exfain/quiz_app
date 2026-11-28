@@ -1618,7 +1618,7 @@ class WhoLyingMonitorViewTests(TestCase):
         self.assertContains(response, 'getQuestionTimerState()')
         self.assertContains(response, "case 'time_per_person_updated':")
         self.assertEqual(response.context['total_sets'], 1)
-        self.assertContains(response, 'Current Set 1/1')
+        self.assertContains(response, '<p class="mb-0 fw-semibold" data-host-round-progress>Set 1/1</p>', html=True)
 
     def test_monitor_start_waits_for_authoritative_who_broadcast(self):
         response = self.client.get(
