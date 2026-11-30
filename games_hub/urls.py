@@ -28,6 +28,7 @@ urlpatterns = [
     path('api/session/<str:session_code>/recall-countdown/', views.session_recall_countdown_state_api, name='session_recall_countdown_state_api'),
     path('api/session/<str:session_code>/start-recall-countdown/', views.start_recall_countdown, name='start_recall_countdown'),
     path('api/session/<str:session_code>/recall-to-lobby/', views.recall_session_participants_to_lobby, name='recall_session_participants_to_lobby'),
+    path('api/session/<str:session_code>/participant-recall-state/', views.participant_lobby_recall_state, name='participant_lobby_recall_state'),
     path('api/session/<str:session_code>/participant-return-to-lobby/', views.participant_return_to_lobby, name='participant_return_to_lobby'),
     path('api/participant/score/', views.set_hub_participant_score, name='set_hub_participant_score'),
     path('api/games/<str:game_key>/questions/', views.get_available_questions, name='get_available_questions'),

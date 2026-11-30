@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from games_hub.game_intro import INTRO_QUESTION_LOCK_MESSAGE, get_standard_game_step, intro_blocks_question_start
 from games_hub.models import HubGameStep, HubParticipant, HubSession
 from .geo import web_mercator_lat_lng_to_norm, web_mercator_norm_to_lat_lng, validate_map_location
 from .models import WhereAnswer, WhereParticipant, WhereQuiz, WhereSession
@@ -101,6 +102,9 @@ def start(game, code=None):
 @transaction.atomic
 def send_question(game, question, *, time_limit=None, tutorial=False):
     game, session = locked(game)
+    step = get_standard_game_step('where', game.room_code, session_code=game.active_hub_session_code)
+    if intro_blocks_question_start(step):
+        raise ActionError(INTRO_QUESTION_LOCK_MESSAGE)
     if game.status != 'active' or session.is_question_active:
         raise ActionError('Beende zuerst die laufende Frage beziehungsweise starte das Spiel.')
     if not tutorial and game.selected_questions.exists() and not game.selected_questions.filter(pk=question.pk).exists():
@@ -331,4 +335,8 @@ def state(game, code=None, participant=None, *, host=False, observe=True):
         step = get_game_step(code, 'where', game.room_code)
         if step:
             result['intro'] = step['intro']
+    if host:
+        result['played_question_ids'] = [
+            row.get('question_id') for row in session.question_rounds
+        ] if not mismatch else []
     return result

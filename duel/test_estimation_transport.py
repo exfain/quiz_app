@@ -87,6 +87,10 @@ class EstimationTransportTests(fixtures.PhaseFixture):
             self.assertEqual(response.json()["role"], role)
             self.assertEqual(response.json()["snapshot"]["phase"], "prepared")
             self.assert_private(response.json()["snapshot"])
+            if role == "host":
+                self.assertIn("100", response.json()["snapshot"]["host_solution"])
+            else:
+                self.assertNotIn("host_solution", response.json()["snapshot"])
             self.assertIn("no-store", response["Cache-Control"])
             self.assertIn("Authorization", response["Vary"])
             self.assertFalse(any(q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")) for q in queries))

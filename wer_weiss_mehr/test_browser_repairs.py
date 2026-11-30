@@ -1,11 +1,13 @@
 import os, json, time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from channels.testing import ChannelsLiveServerTestCase
 from django.conf import settings
 from django.db import connections
 from django.urls import reverse
 from django.utils import timezone
-from games_hub.models import HubParticipant
+from games_hub.lobby_join import issue_rejoin_token
+from games_hub.models import GameRuntimeState, HubGameStep, HubParticipant
 from games_hub.playwright_e2e import start_chromium_browser, install_browser_test_stubs
 from games_hub.authoritative_state import reset_question_flow, current_snapshot
 from wer_weiss_mehr import services as s, models as m
@@ -66,7 +68,7 @@ class WwmBrowserRepairs(ChannelsLiveServerTestCase):
             self.assertTrue(d.accepted)
         self.operate(work)
 
-    def page(self, name='Lisa', theme='standard', host=False):
+    def page(self, name='Lisa', theme='standard', host=False, lobby=False):
         c = self.browser.new_context()
         self.contexts.append(c)
         install_browser_test_stubs(c)
@@ -77,14 +79,123 @@ class WwmBrowserRepairs(ChannelsLiveServerTestCase):
         p = c.new_page()
         p.on('pageerror', lambda e: self.errors.append(str(e)))
         p.on('dialog', lambda d: d.accept())
+        if lobby:
+            participant = self.operate(lambda: HubParticipant.objects.get(session=self.hub, nickname=name))
+            credential = json.dumps({'nickname': name, 'token': issue_rejoin_token(participant)})
+            key = json.dumps(f'hub_lobby_rejoin:{self.hub.code}')
+            c.add_init_script(f'localStorage.setItem({key}, {json.dumps(credential)});')
+            p.goto(self.live_server_url + reverse('games_hub:lobby', args=[self.hub.code]))
+            p.wait_for_function("document.getElementById('joinCard').style.display === 'none'")
+            return p
         path = reverse('admin_dashboard:wer_weiss_mehr_monitor', args=[self.game.room_code]) if host else reverse('wer_weiss_mehr:play', args=[self.game.room_code, name])
         p.goto(self.live_server_url + path + '?hub_session=' + self.hub.code)
         p.wait_for_function('state !== null' if host else 'latestState !== null')
         return p
 
+    def test_hub_intro_then_vhs_submit_and_reload(self):
+        def prepare_slot():
+            m.WerWeissMehrGame.objects.filter(pk=self.game.pk).update(status='waiting', started_at=None)
+            self.game.participants.update(is_active=False)
+            HubGameStep.objects.filter(session=self.hub, room_code=self.game.room_code).update(
+                title='Länderwissen', order=2,
+            )
+
+        self.operate(prepare_slot)
+        player = self.page(theme='vhs', lobby=True)
+        join_requests = []
+        player.on('request', lambda request: join_requests.append(request.url)
+            if request.method == 'POST' and '/wer-weiss-mehr/join/' in request.url else None)
+        host = self.page(host=True)
+        with host.expect_response(lambda response: '/wer-weiss-mehr/start/' in response.url) as response:
+            host.click('#startQuizBtn')
+        self.assertEqual(response.value.status, 200, response.value.text())
+        set_button = host.locator(f'.start-set-btn[data-question-id="{self.question.pk}"]')
+        host.wait_for_selector('.start-set-btn.host-question-intro-locked')
+        self.assertTrue(set_button.is_disabled())
+        if os.environ.get('QUIZ_QA_SCREENSHOTS') == '1':
+            host.screenshot(path=Path(os.environ['QUIZ_QA_ROOT']) / 'intro-set-gesperrt.png')
+        early = host.evaluate("""async questionId => {
+            const response = await fetch(`/wer-weiss-mehr/start-set/${ROOM_CODE}/`, {
+                method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': CSRF_TOKEN},
+                body: JSON.stringify({hub_session: HUB_SESSION, question_id: questionId}),
+            });
+            return [response.status, (await response.json()).code];
+        }""", self.question.pk)
+        self.assertEqual(early, [409, 'intro_not_finished'])
+        player.wait_for_url('**/wer-weiss-mehr/play/**')
+        overlay = player.locator('#sessionGameStartIntro')
+        overlay.wait_for()
+        self.assertEqual(overlay.get_attribute('data-game-number'), '3')
+        self.assertEqual(overlay.get_attribute('data-game-title'), 'LÄNDERWISSEN')
+        player.wait_for_function("Boolean(latestState?.intro?.game_instance_id)")
+        player.wait_for_function("""() => {
+            const title = document.querySelector('#sessionGameStartIntroTitle');
+            return title.getAttribute('aria-label') === 'LÄNDERWISSEN'
+                && Number(getComputedStyle(title).opacity) > 0.9;
+        }""")
+        if os.environ.get('QUIZ_QA_SCREENSHOTS') == '1':
+            overlay.screenshot(path=Path(os.environ['QUIZ_QA_ROOT']) / 'wer-weiss-mehr-intro.png')
+        overlay.wait_for(state='hidden', timeout=20000)
+        self.assertEqual(len(join_requests), 1)
+        self.assertEqual(player.locator('#statusText').text_content(), 'Warte auf das naechste Set')
+        player.reload()
+        player.wait_for_function('latestState !== null')
+        self.assertTrue(overlay.is_hidden())
+
+        host.wait_for_function("""id => {
+            const button = document.querySelector(`.start-set-btn[data-question-id="${id}"]`);
+            return button && !button.disabled && button.getAttribute('aria-disabled') !== 'true';
+        }""", arg=self.question.pk)
+        set_button.click()
+        with host.expect_response(lambda response: '/wer-weiss-mehr/start-set/' in response.url) as sent:
+            set_button.click()
+        self.assertEqual(sent.value.status, 200, sent.value.text())
+        host.click('#openRoundBtn')
+        player.fill('#answerInput', 'Bayern', timeout=15000)
+        button = player.locator('#submitBtn')
+        self.assertEqual(button.evaluate('button => getComputedStyle(button).backgroundColor'),
+            'rgba(40, 47, 44, 0.52)')
+        if os.environ.get('QUIZ_QA_SCREENSHOTS') == '1':
+            player.screenshot(path=Path(os.environ['QUIZ_QA_ROOT']) / 'wer-weiss-mehr-einloggen.png')
+        button.click()
+        player.wait_for_function('latestState?.participant_state?.has_submitted')
+        player.reload()
+        player.wait_for_function('latestState?.participant_state?.has_submitted')
+        self.assertFalse(button.is_enabled())
+        self.assertEqual(self.errors, [])
+
+    def test_set_time_override_survives_overview_update_and_starts_that_round_duration(self):
+        self.operate(lambda: reset_question_flow(game_key='wer_weiss_mehr', room_code=self.game.room_code,
+            session_code=self.hub.code, mode=GameRuntimeState.QUESTION_FLOW_MANUAL_THREE_PHASE))
+        host = self.page(host=True)
+        button = host.locator(f'.start-set-btn[data-question-id="{self.question.pk}"]')
+        duration = host.locator(f'.time-input[data-question-id="{self.question.pk}"]')
+        duration.fill('47')
+        button.click()
+        host.wait_for_selector('[data-host-question-ready-to-send="true"]')
+
+        def add_participant():
+            HubParticipant.objects.create(session=self.hub, nickname='Tina')
+            self.game.participants.create(name='Tina', hub_session_code=self.hub.code, is_active=True)
+
+        self.operate(add_participant)
+        host.evaluate('fetchState()')
+        host.wait_for_function("state.participants.some(participant => participant.name === 'Tina')")
+        self.assertEqual(duration.input_value(), '47')
+        self.assertEqual(button.get_attribute('data-host-question-ready-to-send'), 'true')
+        with host.expect_response(lambda response: '/wer-weiss-mehr/start-set/' in response.url) as sent:
+            button.click()
+        self.assertEqual(sent.value.status, 200, sent.value.text())
+        host.click('#openRoundBtn')
+        host.wait_for_function("state.phase === 'round_active'")
+        session = self.operate(lambda: m.WerWeissMehrSession.objects.get(quiz=self.game))
+        self.assertEqual(session.time_limit_seconds, 47)
+        self.assertEqual(self.errors, [])
+
     def test_two_players_two_rounds_and_repeat_keeps_all_points(self):
         self.start()
         host = self.page(host=True)
+        host.locator('#autoNextRound').check()
         players = [self.page('Lisa', 'standard'), self.page('Max', 'vhs')]
         for word in ('Bayern', 'Saarland'):
             for player in players:
@@ -112,6 +223,7 @@ class WwmBrowserRepairs(ChannelsLiveServerTestCase):
         host.wait_for_selector('#openRoundBtn:not([disabled])')
         host.click('#openRoundBtn')
         host.wait_for_function('state.phase === "round_active"')
+        self.assertFalse(host.locator('#autoNextRound').is_checked())
         for player in players:
             player.wait_for_selector('#answerInput:not([disabled])')
             self.assertEqual(player.input_value('#answerInput'), '')
@@ -135,6 +247,33 @@ class WwmBrowserRepairs(ChannelsLiveServerTestCase):
         self.assertFalse(player.locator('#submitBtn').is_enabled())
         self.assertFalse(player.locator('#answerInput').is_enabled())
         self.assertEqual(self.operate(lambda: m.WerWeissMehrSession.objects.get(quiz=self.game).phase), 'round_active')
+        self.assertEqual(self.errors, [])
+
+    def test_expired_round_waits_for_host_unless_auto_next_is_enabled(self):
+        self.start()
+        host = self.page(host=True)
+        checkbox = host.locator('#autoNextRound')
+        self.assertFalse(checkbox.is_checked())
+
+        def submit_and_expire(answer):
+            s.submit_answer(self.game, self.p1, answer)
+            expired = timezone.now() - timezone.timedelta(seconds=1)
+            m.WerWeissMehrSession.objects.filter(quiz=self.game).update(round_end_time=expired)
+            GameRuntimeState.objects.filter(game_key='wer_weiss_mehr', room_code=self.game.room_code).update(ends_at=expired)
+
+        self.operate(lambda: submit_and_expire('Bayern'))
+        host.reload()
+        host.wait_for_selector('#nextRoundBtn:not([disabled])')
+        self.assertEqual(host.evaluate('state.current_round'), 1)
+        host.click('#nextRoundBtn')
+        host.wait_for_function('state.current_round === 2 && state.phase === "round_active"')
+        checkbox.check()
+
+        self.operate(lambda: submit_and_expire('Saarland'))
+        host.reload()
+        host.wait_for_function('state?.current_round === 3 && state.phase === "round_active"')
+        self.assertTrue(checkbox.is_checked())
+        self.assertEqual(self.operate(lambda: self.game.rounds.count()), 3)
         self.assertEqual(self.errors, [])
 
     def test_special_names_draft_reload_and_private_solutions(self):

@@ -169,10 +169,10 @@
                                                 {% else %}
                                                     <div class="answer-comparison">
                                                         <div class="your-answer">
-                                                            <strong>Your answer:</strong> {{ answer.answer_text }}
+                                                            <strong>Your answer:</strong> {{ answer.get_display_answer }}
                                                         </div>
                                                         <div class="correct-answer">
-                                                            <strong>Correct answer:</strong> {{ answer.question.correct_answer }}
+                                                            <strong>Correct answer:</strong> {% if answer.question.question_type == 'true_false' %}{{ answer.question.get_display_correct_answer }}{% else %}{{ answer.question.correct_answer }}{% endif %}
                                                         </div>
                                                     </div>
                                                 {% endif %}

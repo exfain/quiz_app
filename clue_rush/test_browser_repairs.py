@@ -206,6 +206,12 @@ class ClueRushBrowserRepairTests(ChannelsLiveServerTestCase):
         for page in [first, second]:
             page.wait_for_selector('#correctAnswerState:not(.d-none)')
         self.assertEqual(self.operate(lambda: ClueAnswer.objects.filter(quiz=self.quiz, is_correct=True).count()), 2)
+        host.wait_for_selector('#backToQuestionOverviewBtn')
+        host.locator('#liveResponses').get_by_text('Ada Lovelace', exact=True).first.wait_for()
+        host.reload()
+        host.wait_for_selector('#backToQuestionOverviewBtn')
+        host.click('#backToQuestionOverviewBtn')
+        host.wait_for_selector('#availableQuestions .send-question-btn')
         self.assertEqual(self.errors, [])
 
     def test_score_modal_is_clickable_and_saves(self):
@@ -216,6 +222,24 @@ class ClueRushBrowserRepairTests(ChannelsLiveServerTestCase):
         host.click('#editScoreSave')
         host.wait_for_selector('#editScoreModal', state='hidden')
         self.assertTrue(self.quiz.participants.filter(total_score=7, score_adjustment=7).exists())
+        self.assertEqual(self.errors, [])
+
+    def test_host_can_correct_an_answer_after_the_question_ends(self):
+        self.start()
+        host, player = self.page(host=True), self.page('vhs')
+        host.on('dialog', lambda dialog: dialog.accept())
+        host.goto(self.monitor_url())
+        player.goto(self.player_url('Alice'))
+        player.wait_for_selector('#shortAnswerInput:not([disabled])')
+        player.fill('#shortAnswerInput', 'Andere Person')
+        player.click('#submitAnswerBtn')
+        player.wait_for_selector('#clueRushSubmittedAnswer:not(.d-none)')
+        host.click('#endQuestionBtn')
+        host.wait_for_selector('#backToQuestionOverviewBtn')
+        answer = host.locator('#liveResponses [data-participant="Alice"]')
+        answer.get_by_role('button', name='Als richtig werten').click()
+        answer.locator('[data-status="correct"]').wait_for()
+        self.assertTrue(self.operate(lambda: ClueAnswer.objects.get(quiz=self.quiz, participant=self.alice).is_correct))
         self.assertEqual(self.errors, [])
 
     def test_without_host_waits_then_reconnected_host_resolves(self):

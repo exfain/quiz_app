@@ -104,10 +104,11 @@
                                                 <span class="answer-option"><strong>{{ key }}</strong> {{ text }}</span>
                                             {% endfor %}
                                         {% elif quiz.current_question.question_type == 'true_false' %}
-                                            <span class="answer-option"><strong>True</strong></span>
-                                            <span class="answer-option"><strong>False</strong></span>
+                                            <span class="answer-option">Stimmt</span>
+                                            <span class="answer-option">Stimmt Nicht</span>
                                         {% endif %}
                                     </div>
+                                    <p data-host-question-solution class="mt-3 mb-0"><strong>Richtige Lösung:</strong> {{ quiz.current_question.get_display_correct_answer }}</p>
                                 </div>
                             </div>
                         {% elif prepared_question %}
@@ -124,10 +125,11 @@
                                                 <span class="answer-option"><strong>{{ key }}</strong> {{ text }}</span>
                                             {% endfor %}
                                         {% elif prepared_question.question_type == 'true_false' %}
-                                            <span class="answer-option"><strong>True</strong></span>
-                                            <span class="answer-option"><strong>False</strong></span>
+                                            <span class="answer-option">Stimmt</span>
+                                            <span class="answer-option">Stimmt Nicht</span>
                                         {% endif %}
                                     </div>
+                                    <p data-host-question-solution class="mt-3 mb-0"><strong>Richtige Lösung:</strong> {{ prepared_question.get_display_correct_answer }}</p>
                                 </div>
                             </div>
                         {% else %}
@@ -174,7 +176,7 @@
                             {% elif prepared_question %}
                                 <div class="question-time-control mb-3">
                                     <label class="text-muted" for="preparedQuestionTime">Zeit in Sek.</label>
-                                    <input id="preparedQuestionTime" type="number" class="form-control form-control-sm question-time-input" min="5" step="1" value="{{ prepared_question.time_limit }}">
+                                    <input id="preparedQuestionTime" type="number" class="form-control form-control-sm question-time-input" min="5" step="1" value="{{ question_runtime.answer_duration_seconds|default:prepared_question.time_limit }}">
                                 </div>
                                 <button type="button" class="btn btn-primary" id="sendPreparedQuestionBtn" data-question-id="{{ prepared_question.id }}">
                                     <i data-lucide="send"></i>
@@ -239,8 +241,8 @@
                             </div>
                             {% elif question.question_type == 'true_false' %}
                             <div class="question-answers">
-                                <span class="answer-option {% if question.correct_answer == 'True' %}answer-correct{% endif %}"><strong>True</strong></span>
-                                <span class="answer-option {% if question.correct_answer == 'False' %}answer-correct{% endif %}"><strong>False</strong></span>
+                                <span class="answer-option {% if question.get_formatted_correct_answer == 'True' %}answer-correct{% endif %}"><strong>Stimmt</strong></span>
+                                <span class="answer-option {% if question.get_formatted_correct_answer == 'False' %}answer-correct{% endif %}"><strong>Stimmt Nicht</strong></span>
                             </div>
                             {% else %}
                             <div class="question-answers">
@@ -1202,6 +1204,10 @@
     text-align: center;
 }
 
+.quiz-monitor-pilot .current-question-content [data-host-question-solution] {
+    font-size: 1.125rem;
+}
+
 .quiz-monitor-pilot .current-question-content .question-meta {
     justify-content: center;
 }
@@ -1636,6 +1642,7 @@
 }
 </style>
 
+{{ host_question_details|json_script:"quick-quiz-host-question-details" }}
 <script src="{% static 'js/authoritative-game-state.js' %}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
@@ -1653,12 +1660,15 @@ document.addEventListener('DOMContentLoaded', function() {
     class WhereMonitor {
         constructor() {
             this.roomCode = '{{ quiz.room_code }}';
+            this.hostQuestionDetails = JSON.parse(document.getElementById('quick-quiz-host-question-details').textContent);
             this.websocket = null;
             this.questionTimer = null;
             this.quizStartTime = {% if quiz.status == 'active' and quiz.started_at %}new Date('{{ quiz.started_at|date:"c" }}'){% else %}null{% endif %};
             this.quizStatus = '{{ quiz.status }}';
             this.isActive = '{{ quiz.status }}' === 'active';
             this.liveResponseState = new Map();
+            this.responseQuestionId = Number('{{ quiz.current_question_id|default_if_none:"" }}') || null;
+            this.responseRound = {{ response_round_number|default:0 }};
             this.pendingQuestionId = null;
             this.preparedQuestionId = '{{ prepared_question.id|default:""|escapejs }}';
             this.pendingPhaseAction = null;
@@ -1689,28 +1699,11 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }
 
-        getStorageKey() {
-            return `quiz_sent_${this.roomCode}`;
-        }
-        getSentSet() {
-            try {
-                const raw = localStorage.getItem(this.getStorageKey());
-                if (!raw) return new Set();
-                const arr = JSON.parse(raw);
-                return new Set(Array.isArray(arr) ? arr : []);
-            } catch (_) { return new Set(); }
-        }
-        saveSentSet(sentSet) {
-            try { localStorage.setItem(this.getStorageKey(), JSON.stringify([...sentSet])); } catch(_) {}
-        }
         isQuestionSent(qid) {
-            const sent = this.getSentSet();
-            return sent.has(String(qid));
+            return HostQuestionList.isPlayed(qid);
         }
         markQuestionSent(qid) {
-            const sent = this.getSentSet();
-            sent.add(String(qid));
-            this.saveSentSet(sent);
+            HostQuestionList.markPlayed(qid);
         }
         applySentStates() {
             document.querySelectorAll('.send-question-btn').forEach(btn => {
@@ -1725,22 +1718,11 @@ document.addEventListener('DOMContentLoaded', function() {
             btn.classList.remove('loading');
             btn.innerHTML = '<i data-lucide="mouse-pointer-click"></i> FRAGE WÄHLEN';
             btn.removeAttribute('title');
-            // Add "already sent" hint next to button if not already there
-            const wrapper = btn.closest('.d-flex');
-            if (wrapper && !wrapper.querySelector('.already-sent-hint')) {
-                const hint = document.createElement('span');
-                hint.className = 'already-sent-hint text-muted small';
-                hint.style.whiteSpace = 'nowrap';
-                hint.innerHTML = '<i data-lucide="check-circle" style="width:13px;height:13px;color:#6c757d;vertical-align:-2px;"></i> already sent';
-                wrapper.appendChild(hint);
-            }
             try { lucide.createIcons(); } catch(_) {}
             this.initializeLiveResponseState();
         }
         
-        // Reset all persisted and UI states for sent questions
         resetSentStates() {
-            try { localStorage.removeItem(this.getStorageKey()); } catch(_) {}
             document.querySelectorAll('.send-question-btn').forEach(btn => {
                 btn.disabled = false;
                 btn.classList.remove('loading');
@@ -1782,10 +1764,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 || document.getElementById('preparedQuestion')) return;
             const hub = new URLSearchParams(window.location.search).get('hub_session');
             const suffix = hub ? `?hub_session=${encodeURIComponent(hub)}` : '';
-            return fetch(`/admin-dashboard/api/quiz/{{ quiz.room_code }}/responses/${suffix}`)
+            const request = this.latestResponsesRequest = (this.latestResponsesRequest || 0) + 1;
+            return fetch(`/admin-dashboard/api/quiz/{{ quiz.room_code }}/responses/${suffix}`, {cache: 'no-store'})
             .then(r => r.json())
             .then(data => {
-                if (data.success && data.responses) {
+                if (request === this.latestResponsesRequest && data.success && data.responses) {
                     this.replaceLiveResponses(data.responses);
                 }
             })
@@ -1811,6 +1794,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             this.liveResponseState.clear();
             (responses || []).forEach((response) => {
+                if (!HostResponseList.matchesRound(response, this.responseQuestionId, this.responseRound)) return;
                 const key = this.getLiveResponseKey(response);
                 if (key) {
                     this.liveResponseState.set(key, response);
@@ -1868,6 +1852,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     break;
 
                 case 'answer_corrected':
+                    if (!HostResponseList.matchesRound(data, this.responseQuestionId, this.responseRound)) break;
+                    this.latestResponsesRequest = (this.latestResponsesRequest || 0) + 1;
                     this.addLiveResponse(data);
                     this.updateParticipantScore(data.participant_id, data.total_score);
                     break;
@@ -1900,11 +1886,13 @@ document.addEventListener('DOMContentLoaded', function() {
                 case 'question_started':
                     window.unitTutorialNotice?.setFromPayload(data);
                     this.clearHostError();
+                    this.responseQuestionId = Number(data.question?.id) || null;
+                    this.responseRound = Number(data.question?.round_number ?? this.responseRound);
                     this.resetLiveResponseStateForQuestion();
                     console.log('Question started');
                     if (data.question?.id) {
                         this.markQuestionSent(data.question.id);
-                        const btn = document.querySelector(`[data-question-id="${data.question.id}"]`);
+                        const btn = document.querySelector(`.send-question-btn[data-question-id="${data.question.id}"]`);
                         if (btn) this.updateSendButtonAsSent(btn);
                         this.pendingQuestionId = null;
                     }
@@ -1937,12 +1925,12 @@ document.addEventListener('DOMContentLoaded', function() {
                     console.log('Question ended:', data.message);
                     this.stopResponsesPolling();
                     this.showQuestionReviewState();
+                    this.fetchResponses();
                     break;
                     
                 case 'quiz_ended':
                     window.unitTutorialNotice?.hide();
                     console.log('Quiz ended:', data.message);
-                    // Clear persisted sent state so a new session starts fresh
                     this.resetSentStates();
                     window.hostEndState?.apply({ message: data.message, event: data });
                     break;
@@ -2271,10 +2259,12 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             button.disabled = true;
             button.setAttribute('aria-busy', 'true');
+            const duration = Number(button.closest('[data-host-question-item]')?.querySelector('.question-time-input')?.value);
             const sent = this.sendJsonWhenReady({
                 type: 'admin_prepare_question',
                 hub_session: this.getHubSession(),
                 ...this.hostActionContext(questionId),
+                custom_time_limit: Number.isSafeInteger(duration) && duration > 0 ? duration : undefined,
             }, () => {
                 button.disabled = false;
                 button.removeAttribute('aria-busy');
@@ -2311,9 +2301,13 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             if (timerElement) timerElement.textContent = String(Math.max(0, timeLeft));
             if (panelTitle) panelTitle.textContent = 'Aktuelle Frage';
-            const answerMarkup = (question.options || []).map(option => `
+            const hostDetails = this.hostQuestionDetails[question.id];
+            const answerMarkup = (hostDetails?.options || question.options || []).map(option => `
                 <span class="answer-option"><strong>${this.escapeHtml(option.key || '')}</strong> ${this.escapeHtml(option.text || '')}</span>
             `).join('');
+            const solutionMarkup = hostDetails ? `
+                <p data-host-question-solution class="mt-3 mb-0"><strong>Richtige Lösung:</strong> ${this.escapeHtml(hostDetails.solution)}</p>
+            ` : '';
             let phaseAction = '';
             if (this.questionPhase === 'prompt_visible') {
                 phaseAction = question.question_type === 'short_answer'
@@ -2338,6 +2332,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             <span class="badge bg-primary">${points} P.</span>
                         </div>
                         <div class="question-answers mt-2">${answerMarkup}</div>
+                        ${solutionMarkup}
                     </div>
                 </div>
             `;
@@ -2558,7 +2553,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.websocket.send(JSON.stringify({
                     type: 'admin_end_quiz'
                 }));
-                // Immediately reset UI/local state on admin action
                 this.resetSentStates();
             }
         }
@@ -2801,6 +2795,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         resetLiveResponseStateForQuestion() {
+            this.latestResponsesRequest = (this.latestResponsesRequest || 0) + 1;
             this.liveResponseState = new Map();
             this.renderLiveResponseState();
         }
@@ -2870,6 +2865,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         addLiveResponse(response) {
+            if (!HostResponseList.matchesRound(response, this.responseQuestionId, this.responseRound)) return;
             if (!(this.liveResponseState instanceof Map)) { this.liveResponseState = new Map(); }
             const key = this.getLiveResponseKey(response);
             if (!key) return;
@@ -2901,8 +2897,9 @@ document.addEventListener('DOMContentLoaded', function() {
                     throw new Error(data.error || 'Unable to mark this answer as correct.');
                 }
 
-                this.liveResponseState.set(String(data.answer_id), data);
-                this.renderLiveResponseState();
+                if (!HostResponseList.matchesRound(data, this.responseQuestionId, this.responseRound)) return;
+                this.latestResponsesRequest = (this.latestResponsesRequest || 0) + 1;
+                this.addLiveResponse(data);
 
                 this.updateParticipantScore(data.participant_id, data.total_score);
             } catch (error) {

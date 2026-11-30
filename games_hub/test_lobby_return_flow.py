@@ -20,6 +20,7 @@ from buzzer.consumers import BuzzerConsumer
 from buzzer.models import BuzzerGame
 from games_hub.authoritative_state import disconnect_socket_connection, register_socket_connection
 from games_hub.consumers import HubConsumer
+from games_hub.lobby_join import issue_rejoin_token
 from games_hub.models import HubGameStep, HubParticipant, HubSession
 from host_points.consumers import HostPointsConsumer
 from host_points.models import HostPointsGame
@@ -264,6 +265,16 @@ class LobbyReturnFlowTests(TransactionTestCase):
         self.assertTrue(payload['success'])
         self.assertTrue(payload['all_in_lobby'])
 
+        self.session.refresh_from_db()
+        persisted = self.client_class().get(
+            reverse('games_hub:participant_lobby_recall_state', args=[self.session.code])
+        )
+        self.assertEqual(persisted.status_code, 200)
+        self.assertEqual(persisted.json()['last_recalled_at'], self.session.last_lobby_recall_at.isoformat())
+        self.assertFalse(persisted.json()['active'])
+        self.assertNotIn('participants_in_lobby', persisted.json())
+        self.assertIn('no-store', persisted.headers['Cache-Control'])
+
         alice.refresh_from_db()
         bob.refresh_from_db()
         self.assertFalse(alice.is_active)
@@ -308,6 +319,36 @@ class LobbyReturnFlowTests(TransactionTestCase):
             reverse('games_hub:session_lobby_presence_api', args=[self.session.code])
         ).json()
         self.assertTrue(reloaded_presence['all_in_lobby'])
+
+    def test_hub_game_rejoin_requires_own_token_and_a_current_entry(self):
+        alice = self.session.participants.get(nickname='Alice')
+        bob = self.session.participants.get(nickname='Bob')
+        models = HubSession._get_game_model_map()
+        namespaces = {
+            'assign': 'assign', 'estimation': 'estimation', 'blackjack': 'black_jack_quiz',
+            'clue_rush': 'clue_rush', 'sorting_ladder': 'sorting_ladder', 'who_that': 'who_is_that',
+        }
+        for order, (key, namespace) in enumerate(namespaces.items(), start=2):
+            with self.subTest(game=key):
+                game = models[key].objects.create(creator=self.user, title=key, status='active')
+                HubGameStep.objects.create(session=self.session, order=order, game_key=key, room_code=game.room_code)
+                player = game.participants.create(name='Alice', hub_session_code=self.session.code)
+                entered = timezone.now()
+                self.client.post(reverse('games_hub:recall_session_participants_to_lobby', args=[self.session.code]))
+                data = {'hub_session': self.session.code, 'room_code': game.room_code, 'participant_name': 'Alice'}
+
+                def join(at, token):
+                    return self.client.post(reverse(f'{namespace}:join', query={
+                        'hub_session': self.session.code, 'room_code': game.room_code, 'hub_game_entered_at': at.isoformat(),
+                    }), data, content_type='application/json', headers={'Authorization': f'Bearer {token}'})
+
+                self.assertEqual(join(entered, issue_rejoin_token(alice)).status_code, 409)
+                self.assertFalse(join(timezone.now(), issue_rejoin_token(bob)).json()['success'])
+                player.refresh_from_db()
+                self.assertFalse(player.is_active)
+                self.assertTrue(join(timezone.now(), issue_rejoin_token(alice)).json()['success'])
+                player.refresh_from_db()
+                self.assertTrue(player.is_active)
 
     def test_new_game_can_start_after_recall(self):
         old_participant = QuizParticipant.objects.create(
@@ -550,7 +591,7 @@ class LobbyReturnFlowTests(TransactionTestCase):
                     'lobby_return_countdown_started' in content,
                     'startRecallCountdown(data);' in content,
                     'players_recalled_to_lobby' in content,
-                    'returnToLobby({ markInactive: false });' in content,
+                    '.applyRecall(data);' in content,
                 ))
                 uses_shared_hub_recall = 'connectHubRecallSocket();' in content
                 self.assertTrue(

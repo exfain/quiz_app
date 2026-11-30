@@ -1064,6 +1064,14 @@
                                             </div>
                                         </div>
                                     </div>
+                                    <div class="mb-3">
+                                        <label for="mapType" class="form-label">Karte</label>
+                                        <select class="form-select" id="mapType" name="map_type">
+                                            <option value="world_mercator" selected>Weltkarte</option>
+                                            <option value="germany">Deutschland</option>
+                                            <option value="europe">Europa</option>
+                                        </select>
+                                    </div>
                                     <div class="map-container mb-3">
                                         <p class="form-text">Die Punktewertung wird bei der Spielerstellung gewählt.</p><div id="locationMap" class="location-map">
                                             <div class="svg-map-stage"></div>
@@ -1073,12 +1081,6 @@
                                             <i data-lucide="mouse-pointer"></i>
                                             <span>Auf die Karte klicken, um den Zielort festzulegen. Mit dem Mausrad oder zwei Fingern zoomen.</span>
                                         </div>
-                                    </div>
-                                    <div class="mb-3">
-                                        <label for="mapType" class="form-label">Karte</label>
-                                        <select class="form-select" id="mapType" name="map_type">
-                                            <option value="world_mercator" selected>Weltkarte</option><option value="germany">Deutschland</option><option value="europe">Europa</option>
-                                        </select>
                                     </div>
                                     <div class="distance-thresholds" hidden>
                                         <h6>Kompatibilität mit älteren Spielen</h6>

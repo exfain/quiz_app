@@ -91,6 +91,18 @@ def check_nickname_availability(session_code, nickname, rejoin_token=''):
     }
 
 
+def restore_hub_game_participant(request, game, session_code, nickname):
+    """Reuse a game participant only for the signed identity from this Hub."""
+    scheme, _, token = request.headers.get('Authorization', '').partition(' ')
+    if not session_code or scheme.lower() != 'bearer' or not token:
+        return None
+    participant = game.participants.filter(name__iexact=nickname, hub_session_code=session_code).first()
+    if not participant or check_nickname_availability(session_code, nickname, token)['status'] != 'rejoin':
+        return None
+    game.participants.filter(pk=participant.pk).update(is_active=True, last_activity=timezone.now())
+    return participant
+
+
 def _join_once(session_code, nickname, rejoin_token):
     with transaction.atomic():
         session = (

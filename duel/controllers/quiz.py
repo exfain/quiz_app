@@ -10,9 +10,10 @@ from uuid import uuid4
 from django.db import connection, transaction
 from django.utils import timezone
 
-from QuizGame.models import Quiz
+from QuizGame.models import TRUE_FALSE_LABELS, Quiz
 from QuizGame.presentation import question_typewriter_timing
 from games_hub.authoritative_state import _retry_sqlite_locked
+from games_hub.game_intro import intro_blocks_question_start
 from games_hub.models import HubParticipant
 from ..commands import ActorContext, CommandRejected, HandlerResult, execute_action
 from ..contracts import MatchStatus, RoundOutcome, RoundResult
@@ -97,7 +98,7 @@ def start_quiz_round(*, instance_id, unit_id, actor, client_action_id):
         if state.phase != Phase.PREPARED or context.instance.match_status != MatchStatus.IN_PROGRESS:
             return _reject("round_already_started")
         now = timezone.now()
-        if context.instance.hub_game_step.intro_ends_at and now < context.instance.hub_game_step.intro_ends_at:
+        if intro_blocks_question_start(context.instance.hub_game_step, at=now):
             return _reject("intro_not_finished")
         context.unit.status, context.unit.started_at = UnitStatus.ACTIVE, now
         context.unit.full_clean()
@@ -264,6 +265,12 @@ def get_quiz_state(*, instance_id, unit_id, actor=None):
             now = timezone.now()
             answering = state.phase == Phase.ANSWERING and now < state.deadline and instance.match_status == MatchStatus.IN_PROGRESS
             answers = _answers(instance, state, material)
+            host = actor is not None and actor.actor_type == ReceiptActorType.HOST
+            options = material.options
+            solution = material.solution
+            if material.question_type == "true_false":
+                options = [{**option, "text": TRUE_FALSE_LABELS[option["key"]]} for option in options]
+                solution = TRUE_FALSE_LABELS[material.correct_option]
             data = {"instance_id": str(instance.pk), "unit_id": unit.pk, "phase": state.phase,
                 "question_type": material.question_type, "state_revision": instance.state_revision,
                 "server_now": now.isoformat(), "started_at": state.started_at.isoformat() if state.started_at else None,
@@ -273,26 +280,26 @@ def get_quiz_state(*, instance_id, unit_id, actor=None):
                 "can_buzz": own is not None and answering and material.question_type == "short_answer",
                 "can_answer": own is not None and answering and material.question_type != "short_answer" and own not in answers,
                 "committed": own in answers if own else False,
-                "question": material.question_text, "options": material.options,
+                "question": material.question_text, "options": options,
                 "reveal_ms": material.reveal_ms, "frozen_characters": state.frozen_characters}
-            if state.phase == Phase.PREPARED and (actor is None or actor.actor_type != ReceiptActorType.HOST):
+            if state.phase == Phase.PREPARED and not host:
                 for key in ("question", "options"):
                     data.pop(key)
             if own in answers:
                 data["own_answer"] = answers[own]
-            if state.phase == Phase.AWAITING_DECISION:
+            if host:
+                data["host_solution"] = solution
+            if host and state.phase == Phase.AWAITING_DECISION:
                 # Attempt identity belongs to host commands; participants only
                 # need the publicly accepted party, never host credentials.
-                if actor is not None and actor.actor_type == ReceiptActorType.HOST:
-                    data["buzz_id"] = str(state.buzz_id)
-                    data["host_solution"] = material.solution
+                data["buzz_id"] = str(state.buzz_id)
             revealed = (Phase.SHOW_ANSWERS, Phase.SHOW_SOLUTION, Phase.SHOW_RESULT, Phase.COMPLETED)
             if state.phase in revealed and material.question_type != "short_answer":
-                labels = {o["key"]: o["text"] for o in material.options}
+                labels = {o["key"]: o["text"] for o in options}
                 data["answers"] = {side: {"value": answers[party], "formatted": labels[answers[party]]} if party in answers else None
                                    for side, party in (("a", instance.participant_a_id), ("b", instance.participant_b_id))}
             if state.phase in (Phase.SHOW_SOLUTION, Phase.SHOW_RESULT, Phase.COMPLETED):
-                data["solution"] = material.solution
+                data["solution"] = solution
             if state.phase in (Phase.SHOW_RESULT, Phase.COMPLETED):
                 outcome = DuelUnitOutcome.objects.get(unit=unit)
                 entries = list(DuelScoreEntry.objects.filter(unit=unit, game_instance=instance,

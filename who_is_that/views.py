@@ -1,3 +1,4 @@
+from games_hub.lobby_join import restore_hub_game_participant
 from games_hub.team_names import validate_join_name
 from games_hub.quiz_rounds import current_round
 from django.shortcuts import render, get_object_or_404, redirect
@@ -274,6 +275,10 @@ def who_that_join_view(request):
                 })
             
             # Check participant limit (scope by session if provided)
+            restored = restore_hub_game_participant(request, quiz, hub_session, participant_name)
+            if restored:
+                return JsonResponse({'success': True, 'participant_id': restored.pk, 'game_status': quiz.status})
+
             if hub_session:
                 current_count = quiz.participants.filter(hub_session_code=hub_session).count()
             else:

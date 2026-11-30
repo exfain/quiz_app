@@ -7,7 +7,6 @@ import hashlib
 import json
 from contextlib import contextmanager
 from datetime import timedelta
-from types import SimpleNamespace
 
 from django.core.exceptions import ValidationError
 from django.db import connections, transaction
@@ -15,8 +14,10 @@ from django.db.models import F, Count
 from django.urls import reverse
 from django.utils import timezone
 from games_hub.authoritative_state import _retry_sqlite_locked
+from games_hub.game_intro import INTRO_QUESTION_LOCK_MESSAGE, intro_blocks_question_start
 from games_hub.models import HubGameStep, HubSession
-from wer_weiss_mehr.models import WerWeissMehrQuestion
+from games_hub.text_matching import best_match
+from wer_weiss_mehr.models import normalize_answer_text
 from .models import TargetGame, Run, Enrollment, Round, TeamRound, Answer, Receipt, validate_solutions
 
 
@@ -41,13 +42,11 @@ def score_teams(goals, correct, mode):
 
 
 def match_answer(material, text, threshold):
-    # Reuse the actual WWM matcher, including ambiguous matches, aliases and
-    # numerical-token protection. This adapter supplies frozen options, no DB.
-    options = [SimpleNamespace(id=i, canonical_text=o['text'], aliases=o['aliases'])
-               for i, o in enumerate(material['solutions'])]
-    question = SimpleNamespace(answers=SimpleNamespace(all=lambda: options))
-    match, review = WerWeissMehrQuestion.match_answer(question, text, threshold=threshold)
-    return (match.id if match else None), review
+    options = (
+        (index, (solution['text'], *solution['aliases']))
+        for index, solution in enumerate(material['solutions'])
+    )
+    return best_match(text, options, threshold=threshold, normalizer=normalize_answer_text)
 
 
 def phase_for(round, now=None):
@@ -146,6 +145,7 @@ def _apply(run, current, team, actor, action, payload):
             run.game.status='completed';run.game.ended_at=run.completed_at;run.game.save(update_fields=['status','ended_at'])
         return
     if action == 'prepare' and host:
+        if intro_blocks_question_start(run.step): raise ActionError(INTRO_QUESTION_LOCK_MESSAGE)
         if payload.get('previous_round_id') != (current.pk if current else None): raise ActionError('Der Aufgabenstand hat sich geändert.')
         if current and current.phase != 'published': raise ActionError('Veröffentliche zuerst das aktuelle Ergebnis.')
         task = run.game.tasks.filter(pk=payload.get('task_id'),is_active=True).first()
@@ -175,7 +175,7 @@ def _apply(run, current, team, actor, action, payload):
         state.target=value;state.save(update_fields=['target']);return
     if action == 'start' and host and phase == 'nomination':
         if current.teams.filter(target__isnull=True).exists(): raise ActionError('Noch nicht alle Teams haben ihre Zielzahl eingeloggt.')
-        if run.step.intro_ends_at and now < run.step.intro_ends_at: raise ActionError('Das Spielintro läuft noch.')
+        if intro_blocks_question_start(run.step, at=now): raise ActionError(INTRO_QUESTION_LOCK_MESSAGE)
         current.started_at=now;current.deadline=now+timedelta(seconds=run.answer_seconds);current.phase='answering'
         current.save(update_fields=['started_at','deadline','phase']);return
     if action == 'answer' and state and phase == 'answering':
@@ -226,7 +226,9 @@ def snapshot(run_id, role, participant=None):
             'game_status':run.game.status,
             'scoring_mode':run.scoring_mode,'answer_seconds':run.answer_seconds,'server_now':now.isoformat(),'round':None,
             'lobby_url':reverse('games_hub:monitor' if role=='host' else 'games_hub:spectate_session' if role=='spectator' else 'games_hub:lobby',args=[run.step.session.code])}
-        if role=='host':data['tasks']=list(run.game.tasks.filter(is_active=True).values('id','question_text'))
+        if role=='host':
+            data['tasks']=list(run.game.tasks.filter(is_active=True).values('id','question_text'))
+            data['played_question_ids']=list(run.rounds.filter(started_at__isnull=False).values_list('task_id',flat=True).distinct())
         if current:
             phase=phase_for(current,now)
             reveal=role=='host' or phase=='published'

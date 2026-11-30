@@ -11,6 +11,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.vary import vary_on_headers
 from games_hub.authoritative_state import _retry_sqlite_locked
+from games_hub.game_intro import serialize_game_intro
 from .models import DuelTournament, DuelTournamentPair, DuelUnit, DuelScoreEntry, DuelSubmission
 from .encounters import participant_identity, page_url as encounter_url
 from .tournaments import (_host, draw_set, end_tournament, choices, state_for, reveal_ready, set_complete, page_url)
@@ -87,7 +88,9 @@ def snapshot(run, role, party):
         'set_id': str(current.pk) if current else None, 'set_number': run.current_set, 'pairs': [], 'bye': [],
         'complete': bool(current and complete(current)), 'own_url': None, 'own_finished': False,
         'lobby_url': reverse('games_hub:monitor' if role == 'host' else 'games_hub:spectate_session' if role == 'spectator' else 'games_hub:lobby', args=[run.step.session.code])}
-    if role == 'host': data['choices'] = choices(run.step)
+    if role == 'host':
+        data['choices'] = choices(run.step)
+        data['intro'] = serialize_game_intro(run.step)
     if current:
         for pair in pair_rows(current):
             instance = pair.game_instance; state = read_state(instance)

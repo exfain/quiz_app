@@ -7,6 +7,25 @@ from .models import HubGameStep
 
 
 GAME_INTRO_DURATION_MS = 8000
+# intro_ends_at starts the shared VHS transition. The Host waits for its
+# longest variant so every connected theme has left the intro before sending.
+VHS_INTRO_TRANSITION_MS = 2800
+INTRO_QUESTION_BUFFER_MS = 1000
+QUESTION_START_DELAY_AFTER_INTRO = timedelta(
+    milliseconds=VHS_INTRO_TRANSITION_MS + INTRO_QUESTION_BUFFER_MS,
+)
+INTRO_QUESTION_LOCK_MESSAGE = 'Fragen und Sets können erst nach dem Spielintro gesendet werden.'
+
+
+def question_start_allowed_at(step):
+    if step and step.intro_ends_at:
+        return step.intro_ends_at + QUESTION_START_DELAY_AFTER_INTRO
+    return None
+
+
+def intro_blocks_question_start(step, *, at=None):
+    allowed_at = question_start_allowed_at(step)
+    return allowed_at is not None and (at or timezone.now()) < allowed_at
 
 GAME_INTRO_TITLES = {
     'target': 'ZIELANSAGE',
@@ -31,6 +50,7 @@ def serialize_game_intro(step: HubGameStep, *, server_now=None) -> dict:
     server_now = server_now or timezone.now()
     started_at = step.intro_started_at
     ends_at = step.intro_ends_at
+    allowed_at = question_start_allowed_at(step)
     active = bool(started_at and ends_at and started_at <= server_now < ends_at)
     game_title = (step.title or '').strip() or GAME_INTRO_TITLES.get(
         step.game_key,
@@ -40,6 +60,7 @@ def serialize_game_intro(step: HubGameStep, *, server_now=None) -> dict:
         'intro_active': active,
         'intro_started_at': started_at.isoformat() if started_at else None,
         'intro_ends_at': ends_at.isoformat() if ends_at else None,
+        'question_start_allowed_at': allowed_at.isoformat() if allowed_at else None,
         'server_now': server_now.isoformat(),
         'state_revision': int(step.intro_state_revision or 0),
         'game_number': int(step.order) + 1,
@@ -92,15 +113,28 @@ def start_game_intro(session_code: str, game_key: str, room_code: str, *, step_i
 
 
 def get_game_step(session_code: str, game_key: str, room_code: str) -> dict | None:
+    step = get_standard_game_step(game_key, room_code, session_code=session_code)
+    return serialize_game_step(step) if step else None
+
+
+def get_standard_game_step(game_key, room_code, *, session_code=None, session_id=None):
+    if not session_code and not session_id:
+        return None
+    identity = {'session__code': session_code} if session_code else {'session_id': session_id}
     step = (
         HubGameStep.objects
         .filter(
-            session__code=session_code,
             game_key=game_key,
             room_code=room_code,
             game_format='standard',
+            **identity,
         )
         .order_by('order', 'pk')
         .first()
     )
-    return serialize_game_step(step) if step else None
+    return step
+
+
+def standard_intro_blocks_question_start(game_key, room_code, session_code):
+    step = get_standard_game_step(game_key, room_code, session_code=session_code)
+    return intro_blocks_question_start(step)

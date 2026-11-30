@@ -102,6 +102,7 @@ class HubSession(SyncBase):
     voting_started_at = models.DateTimeField(null=True, blank=True)
     voting_closed_at = models.DateTimeField(null=True, blank=True)
     lobby_return_countdown_ends_at = models.DateTimeField(null=True, blank=True)
+    last_lobby_recall_at = models.DateTimeField(null=True, blank=True)
     lobby_return_countdown_duration_seconds = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:

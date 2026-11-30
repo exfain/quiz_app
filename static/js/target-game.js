@@ -30,13 +30,23 @@
       el('own-answers').replaceChildren();for(const a of own?.answers||[])text(el('own-answers'),'li',a.text);
     }
     if(role==='host'){
+      window.HostQuestionIntro?.update(data.intro);
       root.dataset.hostGameStatus=data.game_status;
       show('startGameBtn',data.game_status==='inactive');
       el('startGameBtn').dataset.hostGameResume=String(data.game_status==='inactive');
       show('setInactiveBtn',data.game_status==='active'&&!data.completed);
       el('setInactiveBtn').disabled=busy;
       show('host-controls',data.game_status==='active'&&!data.completed);
-      const select=el('task');if(!select.dataset.loaded){for(const task of data.tasks||[])select.add(new Option(task.question_text,task.id));select.dataset.loaded='true';}
+      const select=el('task');
+      if(!select.dataset.loaded){
+        for(const task of data.tasks||[]){
+          const option=new Option(task.question_text,task.id);
+          option.dataset.taskTitle=task.question_text;
+          select.add(option);
+        }
+        select.dataset.loaded='true';
+      }
+      window.HostQuestionList?.setPlayed(data.played_question_ids || []);
       show('prepare',!data.completed&&(!r||r.phase==='published'));show('task',!data.completed&&(!r||r.phase==='published'));
       show('start',phase==='nomination');show('publish',phase==='review');show('finish',data.game_status==='active'&&!data.completed);
       el('start').disabled=busy||r?.target_count!==r?.team_count;
@@ -68,6 +78,15 @@
             }return body;
           }:null,
         })));
+      }
+      const hostSolutions=el('host-solutions');
+      const solutions=r?.solutions||[];
+      show('host-solutions',solutions.length>0);
+      if(hostSolutions.dataset.round!==String(r?.id)){
+        hostSolutions.dataset.round=String(r?.id);
+        const list=hostSolutions.querySelector('ul');
+        list.replaceChildren();
+        for(const solution of solutions)text(list,'li',solution);
       }
     }
     show('results',r?.phase==='published'||data.completed);el('result-rows').replaceChildren();el('totals').replaceChildren();

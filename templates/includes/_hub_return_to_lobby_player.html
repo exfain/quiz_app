@@ -53,6 +53,29 @@
         let hubRecallSocket = null;
         let hubRecallReconnectTimer = null;
         let lobbyNavigationStarted = false;
+        let recallCheckPending = false;
+        let screenLock = null;
+        let screenLockPending = false;
+        const entryUrl = new URL(location.href);
+        const enteredAt = entryUrl.searchParams.get('hub_game_entered_at') || '{% now "c" %}';
+        if (config.sessionCode && !entryUrl.searchParams.has('hub_game_entered_at')) {
+            entryUrl.searchParams.set('hub_game_entered_at', enteredAt);
+            try { history.replaceState(history.state, '', entryUrl); } catch (_) {}
+        }
+
+        async function keepScreenAwake() {
+            if (!navigator.wakeLock || document.visibilityState !== 'visible'
+                || screenLockPending || (screenLock && !screenLock.released) || lobbyNavigationStarted) return;
+            screenLockPending = true;
+            try {
+                screenLock = await navigator.wakeLock.request('screen');
+                if (document.visibilityState !== 'visible' || lobbyNavigationStarted) await screenLock.release();
+            } catch (_) {
+                // The browser, OS or current connection may refuse a lock.
+            } finally {
+                screenLockPending = false;
+            }
+        }
 
         function ensureReturnButton() {
             const buttonId = config.buttonId || 'returnToLobbyBtn';
@@ -212,21 +235,41 @@
         }
 
         async function syncRecallCountdownState() {
-            if (!config.sessionCode) {
+            if (!config.sessionCode || lobbyNavigationStarted || recallCheckPending
+                || document.visibilityState === 'hidden') {
                 return;
             }
 
+            recallCheckPending = true;
+            const request = new AbortController();
+            const timeout = window.setTimeout(() => request.abort(), 4000);
             try {
-                const response = await fetch(`/hub/api/session/${config.sessionCode}/recall-countdown/`, {
+                const response = await fetch(`/hub/api/session/${encodeURIComponent(config.sessionCode)}/participant-recall-state/`, {
                     credentials: 'same-origin',
+                    cache: 'no-store',
+                    signal: request.signal,
                 });
+                if (!response.ok) return;
                 const payload = await response.json();
-                if (!response.ok || !payload.success || !payload.active) {
+                if (!payload.success || applyRecall(payload)) return;
+                if (!payload.active) {
                     clearRecallCountdown();
                     return;
                 }
                 startRecallCountdown(payload);
-            } catch (_) {}
+            } catch (_) {
+                // Reconcile again when the browser is online or visible.
+            } finally {
+                window.clearTimeout(timeout);
+                recallCheckPending = false;
+            }
+        }
+
+        function applyRecall(payload) {
+            if (payload.last_recalled_at && !(Date.parse(payload.last_recalled_at) > Date.parse(enteredAt))) return false;
+            if (!payload.last_recalled_at && payload.type !== 'players_recalled_to_lobby') return false;
+            returnToLobby({ markInactive: false });
+            return true;
         }
 
         async function returnToLobby(options = {}) {
@@ -235,6 +278,7 @@
             }
             lobbyNavigationStarted = true;
             clearRecallCountdown();
+            screenLock?.release().catch(() => {});
 
             if (hubRecallReconnectTimer) {
                 clearTimeout(hubRecallReconnectTimer);
@@ -248,7 +292,8 @@
 
             const url = buildLobbyUrl();
             if (url) {
-                window.location.href = url.toString();
+                if (markInactive) window.location.href = url.toString();
+                else window.location.replace(url.toString());
                 return;
             }
             lobbyNavigationStarted = false;
@@ -282,9 +327,16 @@
                 if (payload.type === 'lobby_return_countdown_started') {
                     startRecallCountdown(payload);
                 } else if (payload.type === 'players_recalled_to_lobby') {
-                    returnToLobby({ markInactive: false });
+                    applyRecall(payload);
+                } else if (payload.type === 'session_ended') {
+                    const url = buildLobbyUrl();
+                    if (url) {
+                        url.searchParams.set('ended', '1');
+                        window.location.replace(url);
+                    }
                 }
             };
+            hubRecallSocket.onopen = syncRecallCountdownState;
             hubRecallSocket.onclose = () => {
                 hubRecallSocket = null;
                 if (lobbyNavigationStarted || hubRecallReconnectTimer) {
@@ -300,7 +352,16 @@
 
         ensureReturnButton();
         ensureCountdownBanner();
-        syncRecallCountdownState();
+        if (config.sessionCode) {
+            const resume = () => {
+                syncRecallCountdownState();
+                keepScreenAwake();
+            };
+            for (const event of ['pageshow', 'online', 'focus']) window.addEventListener(event, resume);
+            document.addEventListener('visibilitychange', resume);
+            window.setInterval(syncRecallCountdownState, 5000);
+            resume();
+        }
 
         const button = document.getElementById(config.buttonId || 'returnToLobbyBtn');
         if (button) {
@@ -315,6 +376,7 @@
             clearRecallCountdown,
             syncRecallCountdownState,
             connectHubRecallSocket,
+            applyRecall,
         };
     }
 </script>

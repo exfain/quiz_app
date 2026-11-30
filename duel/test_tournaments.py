@@ -1,4 +1,5 @@
 """Tournament persistence, actual HTTP, barriers and separate SQLite writers."""
+from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
 from uuid import uuid4
@@ -30,10 +31,13 @@ class TournamentTests(TransactionTestCase):
         self.hub.locked_participant_count = 4; self.hub.save()
         self.clients = {p.pk: Client(HTTP_AUTHORIZATION='Bearer '+issue_rejoin_token(p)) for p in self.parties}
 
-    def start(self, client=None):
+    def start(self, client=None, *, skip_intro=True):
         response = (client or self.host).post(reverse('games_hub:activate_session_game', args=[self.hub.code]),
             {'action':'start_tournament','game_key':self.step.game_key,'room_code':self.step.room_code,'step_id':self.step.pk}, content_type='application/json')
-        if response.status_code == 200: self.run = DuelTournament.objects.get(step=self.step)
+        if response.status_code == 200:
+            self.run = DuelTournament.objects.get(step=self.step)
+            if skip_intro:
+                HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=5))
         return response
 
     def api(self, role='host', client=None):
@@ -57,7 +61,7 @@ class TournamentTests(TransactionTestCase):
     def pairs(self): return list(self.run.sets.get(number=self.run.current_set).pairs.select_related('game_instance').order_by('position'))
 
     def open_pairs(self):
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now())
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=5))
         for pair in self.pairs(): self.assertEqual(self.post(pair,'start',duration_seconds=60).status_code,200)
 
     def answer_pair(self,pair,tie=False):
@@ -67,6 +71,16 @@ class TournamentTests(TransactionTestCase):
     def finish_pair(self,pair):
         for action in ('show_answers','show_solution','show_result','complete'):
             response=self.post(pair,action);self.assertEqual(response.status_code,200,response.content)
+
+    def test_first_draw_waits_for_intro_and_remains_retryable(self):
+        self.assertEqual(self.start(skip_intro=False).status_code, 200)
+        early = self.draw()
+        self.assertEqual(early.status_code, 409)
+        self.assertEqual(early.json()['error']['code'], 'intro_not_finished')
+        self.assertFalse(self.run.sets.exists())
+        self.assertFalse(DuelGameInstance.objects.exists())
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=5))
+        self.assertEqual(self.draw().status_code, 200)
 
     def test_start_draw_persist_reload_retry_and_frozen_material(self):
         first=self.start();self.assertEqual(first.status_code,200,first.content);self.assertEqual(first.json(),self.start().json())
@@ -234,7 +248,7 @@ class TournamentTests(TransactionTestCase):
         self.assertEqual([q['id'] for q in self.api().json()['choices']],[valid.pk])
         self.assertEqual(self.draw(selection={'id':short.pk}).status_code,409);self.assertFalse(DuelTournamentSet.objects.exists())
         self.assertEqual(self.draw(selection={'id':valid.pk}).status_code,200)
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now())
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=5))
         for pair in self.pairs(): self.assertEqual(self.game_post(pair, 'start').status_code, 200)
         for pair in self.pairs():
             for party in (pair.game_instance.participant_a_id, pair.game_instance.participant_b_id):
@@ -257,7 +271,7 @@ class TournamentTests(TransactionTestCase):
         selection = tournaments.choices(self.step)[0]['id']
         response = self.draw(selection={'id': selection})
         self.assertEqual(response.status_code, 200, response.content)
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now())
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=5))
         for pair in self.pairs():
             self.assertEqual(tournaments.state_for(pair.game_instance).phase, 'prepared')
             self.assertEqual(pair.game_instance.rule_config['match'], {'mode': 'best_of_n', 'best_of': 1})

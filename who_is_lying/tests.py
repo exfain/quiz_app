@@ -17,6 +17,7 @@ from games_hub.authoritative_state import (
     current_snapshot,
     finish_question_flow,
     get_question_flow_capabilities,
+    observe_snapshot,
     open_answering,
     present_question,
     reset_question_flow,
@@ -594,7 +595,12 @@ class WhoLyingConsumerTests(TransactionTestCase):
             'question_id': question.id,
             **self.phase_action(quiz, question),
         })
+        observe_snapshot('who', quiz.room_code, {'type': 'question_started', 'question': {'id': question.id}})
         prepared = current_snapshot('who', quiz.room_code)
+        display = observe_snapshot('who', quiz.room_code, {
+            'type': 'who_state', '_revision_state': {'participant_count': 2},
+        })
+        self.assertGreater(display['state_revision'], prepared['state_revision'])
 
         async_to_sync(consumer.handle_admin_set_time_per_person)({
             'time_per_person': 9,
@@ -610,6 +616,17 @@ class WhoLyingConsumerTests(TransactionTestCase):
         self.assertEqual(update_event['type'], 'time_per_person_updated')
         self.assertEqual(update_event['time_per_person'], 9)
         self.assertEqual(update_event['state_revision'], updated['state_revision'])
+
+        async_to_sync(consumer.handle_admin_set_time_per_person)({
+            'time_per_person': 12,
+            'question_id': question.id,
+            'game_id': prepared['game_id'],
+            'state_revision': prepared['state_revision'],
+            'client_action_id': str(uuid.uuid4()),
+        })
+        self.assertEqual(sent_messages[-1]['code'], 'stale_action')
+        self.assertEqual(current_snapshot('who', quiz.room_code)['answer_duration_seconds'], 27.0)
+
         visible_at = parse_datetime(updated['question_visible_at'])
         opened = async_to_sync(consumer.open_who_answering)(
             quiz.id,

@@ -1337,7 +1337,10 @@ class QuickQuizPreparedQuestionFlowTests(TransactionTestCase):
         self.assertNotIn('question_content_revealed', group_types)
 
     def test_back_to_overview_clears_selection_but_keeps_player_shell_neutral(self):
-        self._prepare()
+        async_to_sync(self.consumer.handle_admin_prepare_question)(
+            {**self._action(self.question.id), 'custom_time_limit': 47}
+        )
+        self.assertEqual(current_snapshot('quiz', self.quiz.room_code)['answer_duration_seconds'], 47)
 
         async_to_sync(self.consumer.handle_admin_clear_prepared_question)(
             self._action(self.question.id)
@@ -1348,6 +1351,7 @@ class QuickQuizPreparedQuestionFlowTests(TransactionTestCase):
             reverse('admin_dashboard:quiz_monitor', args=[self.quiz.room_code])
         )
         self.assertNotIn('prepared_question_id', snapshot)
+        self.assertNotIn('answer_duration_seconds', snapshot)
         self.assertTrue(snapshot['question_shell_prepared'])
         self.assertIsNone(response.context['prepared_question'])
         self.assertContains(
@@ -1652,6 +1656,21 @@ class QuickQuizWebSocketLiveFlowTests(TransactionTestCase):
             })
 
             navigate = await self._receive_until(hub, 'navigate')
+            started = await self._receive_until(host, 'quiz_started')
+            await host.send_json_to({
+                'type': 'admin_send_question',
+                'question_id': self.question.pk,
+                'hub_session': session.code,
+                'client_action_id': str(uuid.uuid4()),
+                'state_revision': started['state_revision'],
+                'game_id': started['game_id'],
+            })
+            rejected = await self._receive_until(host, 'action_rejected')
+            self.assertEqual(rejected['code'], 'intro_not_finished')
+            self.assertEqual(
+                started['intro']['question_start_allowed_at'],
+                navigate['step']['intro']['question_start_allowed_at'],
+            )
 
             await host.disconnect()
             await hub.disconnect()
@@ -1661,8 +1680,19 @@ class QuickQuizWebSocketLiveFlowTests(TransactionTestCase):
         self.quiz.refresh_from_db()
 
         self.assertEqual(self.quiz.status, 'active')
+        self.assertIsNone(self.quiz.current_question_id)
         self.assertEqual(navigate['step']['game_key'], 'quiz')
         self.assertEqual(navigate['step']['room_code'], self.quiz.room_code)
+        self.user.is_staff = True
+        self.user.save(update_fields=['is_staff'])
+        self.client.force_login(self.user)
+        early = self.client.post(
+            reverse('admin_dashboard:send_question', args=[self.quiz.room_code]),
+            {'hub_session': session.code, 'question_id': self.question.pk},
+            content_type='application/json',
+        )
+        self.assertEqual(early.status_code, 409)
+        self.assertEqual(early.json()['code'], 'intro_not_finished')
 
 
 class QuickQuizTrueFalseWebSocketLiveFlowTests(QuickQuizWebSocketLiveFlowTests):
@@ -2363,6 +2393,11 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
             self._wait_for_frame('player', 'received', 'question_started')
             self._wait_for_frame('player2', 'received', 'question_started')
             self.assertTrue(self.player_page.locator('#playerQuestionTimerWrapper').is_hidden())
+            expected_solution = ('Stimmt', 'Stimmt Nicht')[index]
+            host_solution = self.host_page.locator('#activeQuestion [data-host-question-solution]')
+            host_solution.wait_for(timeout=self.TIMEOUT)
+            self.assertEqual(host_solution.inner_text().split(': ', 1)[1], expected_solution)
+            self.assertEqual(self.player_page.locator('[data-host-question-solution]').count(), 0)
 
             self.host_page.wait_for_selector(
                 '#revealQuestionContentBtn:not([disabled])',
@@ -2482,6 +2517,10 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
             self.host_page.click('#endQuestionBtn')
             self._wait_for_frame('host', 'received', 'question_ended')
             self._wait_for_frame('player', 'received', 'question_ended')
+            self.player_page.wait_for_function(
+                "label => document.getElementById('correctAnswerDisplay').textContent.trim() === label",
+                arg=expected_solution, timeout=self.TIMEOUT,
+            )
             if index == 0:
                 self.host_page.wait_for_selector(
                     '#returnToQuestionOverviewBtn:not(.d-none)', timeout=self.TIMEOUT,
@@ -3755,6 +3794,11 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
         self.assertEqual(selection['participant_name'], name)
         self.assertEqual(selection['answer'], 'A')
         self._wait_for_frame('player', 'received', 'question_ended')
+        response = self.host_page.locator('#liveResponses .host-response-item').filter(
+            has=self.host_page.get_by_text(name, exact=True),
+        )
+        response.locator('.response-answer').wait_for()
+        self.assertEqual(response.locator('.response-answer').inner_text(), self.question.option_a)
         answer = QuizAnswer.objects.get(quiz=self.quiz, participant=self.participant)
         self.assertEqual(answer.answer_text, 'A')
         self.assertEqual(answer.points_earned, 1)
@@ -3763,6 +3807,18 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
             for frame in self.websocket_frames['player']['sent']
         ))
         self.assertEqual(QuizSession.objects.get(quiz=self.quiz).pending_answers, {})
+        self._assert_no_browser_errors()
+
+    def test_unsubmitted_choice_appears_in_live_responses_after_host_ends_question(self):
+        self._start_player_identity_question([('player', self.player_page, self.participant)])
+        self.player_page.locator('#answerOptions .answer-option').first.click()
+        self._wait_for_frame('player', 'received', 'pending_answer_saved')
+        self.host_page.click('#endQuestionBtn')
+        self._wait_for_frame('player', 'received', 'question_ended')
+        response = self.host_page.locator('#liveResponses .host-response-item[data-participant="Alice"]')
+        response.locator('.response-answer').wait_for()
+        self.assertEqual(response.locator('.response-answer').inner_text(), self.question.option_a)
+        self.assertEqual(QuizAnswer.objects.get(quiz=self.quiz, participant=self.participant).answer_text, 'A')
         self._assert_no_browser_errors()
 
     def test_direct_player_without_hub_can_submit_answer(self):
@@ -3813,6 +3869,9 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
             f'.send-question-btn[data-question-id="{self.question.id}"]'
         )
         self._wait_for_frame('player', 'received', 'question_prepared')
+        solution = self.host_page.locator('[data-host-question-solution]')
+        solution.wait_for(timeout=self.TIMEOUT)
+        self.assertIn('Berlin', solution.inner_text())
 
         self.player_page.wait_for_selector(
             '#questionState:not(.d-none) .vhs-question-kicker',
@@ -3843,6 +3902,12 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
         self.host_page.click('#sendPreparedQuestionBtn')
         self._wait_for_frame('host', 'received', 'question_started')
         self._wait_for_frame('player', 'received', 'question_started')
+        self.host_page.locator('#activeQuestion [data-host-question-solution]').wait_for(timeout=self.TIMEOUT)
+        self.assertIn('Berlin', solution.inner_text())
+        self.assertFalse(any('Berlin' in frame for frame in self.websocket_frames['player']['received']))
+        self.assertEqual(self.player_page.locator('[data-host-question-solution]').count(), 0)
+        if os.environ.get('QUIZ_QA_SCREENSHOTS') == '1':
+            self.host_page.screenshot(path=str(Path(os.environ['QUIZ_QA_ROOT']) / 'quick-quiz-host-loesung.png'))
         self.host_page.wait_for_selector(
             '#openAnsweringBtn:not([disabled])', timeout=self.TIMEOUT,
         )
@@ -3855,6 +3920,31 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
         self.player_page.wait_for_selector('#shortAnswerInput1', timeout=self.TIMEOUT)
         self.assertFalse(self.player_page.locator('#shortAnswerInput1').is_disabled())
         self.assertFalse(self.player_page.locator('#playerQuestionTimerWrapper').is_hidden())
+        self._assert_no_browser_errors()
+
+    def test_host_ignores_a_correction_from_a_previous_occurrence(self):
+        self._activate_question_for_browser(self.question)
+        monitor_url = (
+            f'{self.live_server_url}{reverse("admin_dashboard:quiz_monitor", args=[self.quiz.room_code])}'
+            f'?hub_session={self.session.code}'
+        )
+        self.host_page.goto(monitor_url)
+        self.host_page.wait_for_function('!!window.adminGameMonitor')
+        markers = self.host_page.evaluate("""() => {
+            const monitor = window.adminGameMonitor;
+            monitor.stopResponsesPolling();
+            const correction = {type:'answer_corrected', answer_id:101, participant_name:'Alice',
+                question_id:monitor.responseQuestionId, round_number:monitor.responseRound,
+                answer_text:'Berlin', is_correct:true, is_manual_override:true};
+            const marked = () => document.querySelector('#liveResponses').textContent.includes('manuell korrigiert');
+            monitor.handleWebSocketMessage(correction);
+            const beforeStart = marked();
+            monitor.handleWebSocketMessage({type:'question_started',
+                question:{id:correction.question_id, round_number:correction.round_number + 1}});
+            monitor.handleWebSocketMessage(correction);
+            return [beforeStart, marked()];
+        }""")
+        self.assertEqual(markers, [True, False])
         self._assert_no_browser_errors()
 
     def test_manual_correction_during_active_question_is_revealed_only_after_question_end(self):
@@ -3979,6 +4069,23 @@ class QuizPlayScoreBoxTests(TransactionTestCase):
             points=10,
             created_by=self.user,
         )
+
+    def test_result_page_uses_german_true_false_labels(self):
+        question = self._create_question('Question one', 'False')
+        self.quiz.selected_questions.add(question)
+        answer = QuizAnswer.objects.create(
+            quiz=self.quiz, participant=self.participant, question=question,
+            answer_text='True', time_taken=1,
+        )
+        response = self.client.get(
+            reverse('quiz:result', args=[self.quiz.room_code, self.participant.name]),
+            {'hub_session': self.participant.hub_session_code},
+        )
+        self.assertContains(response, '<strong>Your answer:</strong> Stimmt')
+        self.assertContains(response, '<strong>Correct answer:</strong> Stimmt Nicht')
+        answer.refresh_from_db()
+        self.assertEqual(answer.answer_text, 'True')
+        self.assertFalse(answer.is_correct)
 
     def test_quiz_play_builds_per_question_score_box_with_bottom_total(self):
         question_one = self._create_question('Question one', 'True')
@@ -4371,6 +4478,28 @@ class QuizHostManualCorrectTests(TransactionTestCase):
             password='testpass123',
         )
         self.client.force_login(self.user)
+
+    def test_live_responses_use_recorded_field_corrections_instead_of_exact_matching(self):
+        session = HubSession.objects.create(code='QQMATCH', name='Text matching', text_match_threshold=90)
+        question = QuizQuestion.objects.create(
+            question_text='Name the person', question_type='short_answer',
+            correct_answer='Ada Lovelace', created_by=self.user,
+        )
+        quiz = Quiz.objects.create(
+            title='Quick Quiz', creator=self.user, status='active',
+            current_question=question, started_at=timezone.now(),
+        )
+        participant = QuizParticipant.objects.create(quiz=quiz, name='Alice', hub_session_code=session.code)
+        QuizAnswer.objects.create(
+            quiz=quiz, question=question, participant=participant, answer_text='Ada Lovelac', time_taken=1,
+        )
+
+        response = self.client.get(
+            reverse('admin_dashboard:api_live_responses', args=[quiz.room_code]),
+            {'hub_session': session.code},
+        ).json()['responses'][0]
+        self.assertTrue(response['is_correct'])
+        self.assertFalse(response['is_manual_override'])
 
     def test_live_responses_expose_formatted_short_answer_and_manual_action(self):
         question = QuizQuestion.objects.create(

@@ -9,4 +9,5 @@
 <button id="draw">Set auslosen</button><button id="end" hidden>Turnier beenden</button></section>{% endif %}
 <a id="own" hidden>Eigene Begegnung öffnen</a><section id="pairs" aria-label="Paarungen"></section>
 <h2>Abgeschlossene Ergebnisse · getrennt von der Abendwertung</h2><div id="results"></div><a id="return" hidden>Zur Lobby / zum Hub</a>
-</main><script src="{% static 'js/duel-match-status.js' %}"></script><script src="{% static 'js/duel-tournament.js' %}"></script></body></html>
+{% if role == 'participant' %}{% include 'includes/_participant_fullscreen.html' with fullscreen_disclosure=True %}{% endif %}
+</main>{% if role == 'host' %}{% include 'includes/_host_question_intro_gate.html' %}{% endif %}<script src="{% static 'js/duel-match-status.js' %}"></script><script src="{% static 'js/duel-tournament.js' %}"></script></body></html>

@@ -153,6 +153,7 @@
                              data-current-round="{{ session.current_round }}"
                              data-current-set="{{ question_runtime.current_set_id|default:'0' }}"
                              data-time-left="{{ current_round_time_left }}"
+                             data-round-ends-at="{{ question_runtime.answering_deadline_at|default_if_none:'' }}"
                              data-round-active="{% if session.is_round_active %}1{% else %}0{% endif %}"
                              data-reveal-state="{{ session.reveal_state }}"
                              data-question-phase="{{ question_runtime.question_phase|default:'' }}"
@@ -175,7 +176,16 @@
                             
                             <div class="current-question-content">
                                 <div class="question-text">{{ quiz.current_question.question_text }}</div>
+                                <div data-host-question-solution>
+                                    <strong>Richtige Reihenfolge</strong>
+                                    <ol class="mb-0">
+                                        {% for element in quiz.current_question.elements.all %}<li>{{ element.text }}</li>{% endfor %}
+                                    </ol>
+                                </div>
                                 
+                                {% if session.reveal_state == 'active' %}
+                                    {% include "includes/_host_auto_next_round.html" %}
+                                {% endif %}
                                 <div class="question-actions question-actions--split">
                                     {% if session.reveal_state == 'awaiting_reveal' %}
                                     <button class="btn btn-success primary-action" id="showSolutionBtn">
@@ -199,7 +209,7 @@
                                     {% elif question_runtime.question_phase == 'answering_open' %}
                                     <button class="btn btn-primary primary-action" id="startNextRoundBtn">
                                         <i data-lucide="play-circle"></i>
-                                        Nächste Runde senden
+                                        Nächste Runde starten
                                     </button>
                                     <button class="btn btn-warning secondary-action" id="endQuestionBtn">
                                         <i data-lucide="skip-forward"></i>
@@ -908,6 +918,7 @@
 </style>
 
 <script src="{% static 'js/authoritative-game-state.js' %}"></script>
+<script src="{% static 'js/host-auto-next-round.js' %}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     // Save hub_session immediately for Back to Overview button
@@ -930,6 +941,7 @@ document.addEventListener('DOMContentLoaded', function() {
             this.websocket = null;
             const activeQuestion = document.getElementById('activeQuestion');
             this.currentQuestionTimeLeft = parseInt(activeQuestion?.dataset?.timeLeft || '0', 10) || 0;
+            this.roundEndsAt = activeQuestion?.dataset?.roundEndsAt;
             this.isRoundTimerVisible = activeQuestion?.dataset?.roundActive === '1';
             this.roundTimer = null;
             this.isActive = '{{ quiz.status }}' === 'active';
@@ -952,31 +964,18 @@ document.addEventListener('DOMContentLoaded', function() {
             this.nextRoundEnabled = true;
             this.allAnswersInRound = false;
             this.roundTimerExpired = false;
+            this.autoNextRound = window.bindHostAutoNextRound(hubScope, () => this.advanceExpiredRound());
+            if (this.isActive && this.currentQuestionId) {
+                this.autoNextRound.showForSet(`{{ quiz.started_at|date:"U.u" }}:${this.currentQuestionId}:${this.currentSetNumber}`);
+            }
             this.init();
         }
 
-        getStorageKey() {
-            return `quiz_sent_sorting_${this.roomCode}_${this.sentStateScope}`;
-        }
-        getSentSet() {
-            try {
-                const raw = localStorage.getItem(this.getStorageKey());
-                if (!raw) return new Set();
-                const arr = JSON.parse(raw);
-                return new Set(Array.isArray(arr) ? arr : []);
-            } catch (_) { return new Set(); }
-        }
-        saveSentSet(sentSet) {
-            try { localStorage.setItem(this.getStorageKey(), JSON.stringify([...sentSet])); } catch(_) {}
-        }
         isQuestionSent(qid) {
-            const sent = this.getSentSet();
-            return sent.has(String(qid));
+            return HostQuestionList.isPlayed(qid);
         }
         markQuestionSent(qid) {
-            const sent = this.getSentSet();
-            sent.add(String(qid));
-            this.saveSentSet(sent);
+            HostQuestionList.markPlayed(qid);
         }
         applySentStates() {
             document.querySelectorAll('.send-question-btn').forEach(btn => {
@@ -991,22 +990,11 @@ document.addEventListener('DOMContentLoaded', function() {
             btn.classList.remove('loading');
             btn.innerHTML = '<i data-lucide="send"></i> Send Question';
             btn.removeAttribute('title');
-            // Add "already sent" hint next to button if not already there
-            const wrapper = btn.closest('.d-flex');
-            if (wrapper && !wrapper.querySelector('.already-sent-hint')) {
-                const hint = document.createElement('span');
-                hint.className = 'already-sent-hint text-muted small';
-                hint.style.whiteSpace = 'nowrap';
-                hint.innerHTML = '<i data-lucide="check-circle" style="width:13px;height:13px;color:#6c757d;vertical-align:-2px;"></i> already sent';
-                wrapper.appendChild(hint);
-            }
             try { lucide.createIcons(); } catch(_) {}
             this.initializeLiveResponseState();
         }
         
-        // Reset all persisted and UI states for sent questions
         resetSentStates() {
-            try { localStorage.removeItem(this.getStorageKey()); } catch(_) {}
             document.querySelectorAll('.send-question-btn').forEach(btn => {
                 btn.disabled = false;
                 btn.classList.remove('loading');
@@ -1116,32 +1104,31 @@ document.addEventListener('DOMContentLoaded', function() {
 
         initializeRoundTimer() {
             if (this.isRoundTimerVisible) {
-                this.startRoundTimer(this.currentQuestionTimeLeft);
+                this.startRoundTimer(this.currentQuestionTimeLeft, this.roundEndsAt);
                 return;
             }
             this.renderRoundTimer();
         }
 
-        startRoundTimer(seconds) {
-            if (this.roundTimer) {
-                clearInterval(this.roundTimer);
-            }
-            this.currentQuestionTimeLeft = Math.max(parseInt(seconds || '0', 10) || 0, 0);
+        startRoundTimer(seconds, endsAt) {
+            clearInterval(this.roundTimer);
+            this.roundTimer = null;
+            this.roundTimerExpired = false;
             this.isRoundTimerVisible = true;
-            this.renderRoundTimer();
-
-            if (this.currentQuestionTimeLeft <= 0) {
-                return;
-            }
-
-            this.roundTimer = setInterval(() => {
-                this.currentQuestionTimeLeft = Math.max(this.currentQuestionTimeLeft - 1, 0);
+            const serverDeadline = Date.parse(endsAt || '');
+            const deadline = Number.isFinite(serverDeadline) ? serverDeadline : this.estimatedServerNow() + seconds * 1000;
+            const tick = () => {
+                this.currentQuestionTimeLeft = Math.max(0, Math.ceil((deadline - this.estimatedServerNow()) / 1000));
                 this.renderRoundTimer();
-                if (this.currentQuestionTimeLeft <= 0) {
+                if (this.currentQuestionTimeLeft === 0) {
                     clearInterval(this.roundTimer);
                     this.roundTimer = null;
+                    this.roundTimerExpired = true;
+                    this.advanceExpiredRound();
                 }
-            }, 1000);
+            };
+            tick();
+            if (!this.roundTimerExpired) this.roundTimer = setInterval(tick, 250);
         }
 
         stopRoundTimer() {
@@ -1182,6 +1169,7 @@ document.addEventListener('DOMContentLoaded', function() {
             this.websocket.onopen = () => {
                 console.log('WebSocket connected');
                 this.updateConnectionStatus(true);
+                this.advanceExpiredRound();
             };
             
             this.websocket.onmessage = (event) => {
@@ -1191,6 +1179,10 @@ document.addEventListener('DOMContentLoaded', function() {
             
             this.websocket.onclose = () => {
                 console.log('WebSocket disconnected');
+                if (this.pendingPhaseAction === 'admin_start_round') {
+                    this.pendingPhaseAction = null;
+                    this.setNextRoundButtonEnabled(this.nextRoundEnabled);
+                }
                 this.updateConnectionStatus(false);
                 setTimeout(() => this.connectWebSocket(), 3000);
             };
@@ -1269,6 +1261,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 case 'action_rejected':
                     this.applyAuthoritativeMetadata(data);
                     this.pendingPhaseAction = null;
+                    this.setNextRoundButtonEnabled(this.nextRoundEnabled);
                     this.scheduleSortingPhaseAvailability();
                     break;
 
@@ -1291,6 +1284,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     break;
 
                 case 'no_more_rounds':
+                    this.pendingPhaseAction = null;
                     this.stopRoundTimer();
                     this.setNextRoundButtonEnabled(false);
                     this.roundTimerExpired = true;
@@ -1321,7 +1315,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 case 'quiz_ended':
                     window.unitTutorialNotice?.hide();
                     console.log('Quiz ended:', data.message);
-                    // Clear persisted sent state so a new session starts fresh
                     this.resetSentStates();
                     window.hostEndState?.apply({ message: data.message, event: data });
                     break;
@@ -1440,7 +1433,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                     // Ask for confirmation if question was already sent
                     if (this.isQuestionSent(questionId)) {
-                        if (!confirm('This question has already been sent. Do you want to send it again?')) {
+                        if (!confirm('Diese Frage wurde bereits gespielt. Erneut ausw?hlen?')) {
                             return;
                         }
                     }
@@ -1521,7 +1514,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.websocket.send(JSON.stringify({
                     type: 'admin_end_quiz'
                 }));
-                // Immediately reset UI/local state on admin action
                 this.resetSentStates();
             }
         }
@@ -1605,6 +1597,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         onRoundsComplete() {
             this.revealState = 'awaiting_reveal';
+            this.autoNextRound.showForSet('');
             this.stopRoundTimer();
             this.currentPhaseLabel = 'Set abgeschlossen – wartet auf Reveal';
             const actions = document.querySelector('#activeQuestion .question-actions');
@@ -1639,12 +1632,24 @@ document.addEventListener('DOMContentLoaded', function() {
             this.updateMonitorPhase();
         }
 
+        advanceExpiredRound() {
+            if (this.isRoundTimerVisible && this.roundTimerExpired && this.autoNextRound.enabled()) {
+                this.startNextRound();
+            }
+        }
+
         startNextRound() {
-            if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
-                if (!this.allAnswersInRound) {
+            if (
+                this.isActive && this.nextRoundEnabled && !this.pendingPhaseAction
+                && this.currentRoundNumber < this.totalRoundsForQuestion
+                && this.websocket?.readyState === WebSocket.OPEN
+            ) {
+                if (!this.roundTimerExpired && !this.allAnswersInRound) {
                     const proceed = confirm('Not all participants have answered yet. Ending the round early will eliminate missing answers. Continue?');
                     if (!proceed) return;
                 }
+                this.pendingPhaseAction = 'admin_start_round';
+                this.setNextRoundButtonEnabled(this.nextRoundEnabled);
                 this.websocket.send(JSON.stringify({
                     type: 'admin_start_round',
                     ...this.hostActionContext(),
@@ -1662,21 +1667,21 @@ document.addEventListener('DOMContentLoaded', function() {
                 return;
             }
             btn.classList.remove('d-none');
-            btn.disabled = !this.nextRoundEnabled;
+            btn.disabled = !this.nextRoundEnabled || this.pendingPhaseAction === 'admin_start_round';
             btn.classList.toggle('disabled', !this.nextRoundEnabled);
             btn.title = this.nextRoundEnabled ? '' : 'Alle Runden dieses Sets sind abgeschlossen';
             this.updateMonitorPhase();
         }
 
         onRoundStarted(roundData) {
+            this.pendingPhaseAction = null;
             const roundNumber = parseInt(roundData?.round_number || '0', 10);
             if (!isNaN(roundNumber) && roundNumber > 0) {
                 this.currentRoundNumber = roundNumber;
             }
-            this.startRoundTimer(roundData?.time_limit_seconds || 0);
             this.allAnswersInRound = false;
-            this.roundTimerExpired = false;
             this.setNextRoundButtonEnabled(true);
+            this.startRoundTimer(roundData?.time_limit_seconds || 0, roundData?.ends_at);
             this.updateQuestionActionLabels();
         }
 

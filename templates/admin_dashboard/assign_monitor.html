@@ -194,6 +194,17 @@
                                     </div>
                                 </div>
                                 
+                                {% if correct_pairs %}
+                                <div data-host-question-solution>
+                                    <strong>Richtige Zuordnung</strong>
+                                    <ul class="list-unstyled mb-0">
+                                        {% for left, right in correct_pairs %}<li>{{ left }} → {{ right }}</li>{% endfor %}
+                                    </ul>
+                                </div>
+                                {% endif %}
+                                {% if current_set_phase != 'waiting_reveal' and current_set_phase != 'revealed' %}
+                                    {% include "includes/_host_auto_next_round.html" %}
+                                {% endif %}
                                 <div class="question-actions question-actions--split">
                                     {% if question_runtime.question_phase == 'prompt_visible' %}
                                     <button class="btn btn-primary primary-action" id="revealAssignContentBtn" data-question-id="{{ quiz.current_question.id }}" disabled aria-disabled="true">
@@ -875,6 +886,7 @@
 </style>
 
 <script src="{% static 'js/authoritative-game-state.js' %}"></script>
+<script src="{% static 'js/host-auto-next-round.js' %}"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     // Save hub_session immediately for Back to Overview button
@@ -894,8 +906,7 @@ document.addEventListener('DOMContentLoaded', function() {
             this.websocket = null;
             this.isActive = '{{ quiz.status|escapejs }}' === 'active';
             this.questionTimer = null;
-            this.roundEndsAt = {% if current_round_ends_at %}'{{ current_round_ends_at|date:"c"|escapejs }}'{% else %}null{% endif %};
-            this.serverClockOffsetMs = Date.now() - new Date('{{ snapshot_server_now|date:"c"|escapejs }}').getTime();
+            this.roundEndsAt = {% if current_round_ends_at %}'{{ question_runtime.answering_deadline_at|default:current_round_ends_at.isoformat|escapejs }}'{% else %}null{% endif %};
             this.timedOutRound = null;
             this.quizStartTime = {% if quiz.started_at %}new Date('{{ quiz.started_at|date:"c"|escapejs }}'){% else %}null{% endif %};
 
@@ -916,33 +927,22 @@ document.addEventListener('DOMContentLoaded', function() {
             this.assignRevealReadyAt = '{% if assign_reveal_ready_at %}{{ assign_reveal_ready_at|date:"c"|escapejs }}{% endif %}';
             this.presentationServerNow = '{{ question_runtime.server_now|default:""|escapejs }}';
             this.presentationServerReceivedAt = performance.now();
+            this.autoNextRound = window.bindHostAutoNextRound(
+                '{{ hub_session|escapejs }}', () => this.advanceExpiredRound(),
+            );
+            if (this.isActive && this.currentQuestionId) {
+                this.autoNextRound.showForSet(`{{ quiz.started_at|date:"U.u" }}:${this.currentQuestionId}:${this.currentSetNumber}`);
+            }
 
             this.liveResponseState = new Map();
             this.init();
         }
 
-        getStorageKey() {
-            return `quiz_sent_${this.roomCode}`;
-        }
-        getSentSet() {
-            try {
-                const raw = localStorage.getItem(this.getStorageKey());
-                if (!raw) return new Set();
-                const arr = JSON.parse(raw);
-                return new Set(Array.isArray(arr) ? arr : []);
-            } catch (_) { return new Set(); }
-        }
-        saveSentSet(sentSet) {
-            try { localStorage.setItem(this.getStorageKey(), JSON.stringify([...sentSet])); } catch(_) {}
-        }
         isQuestionSent(qid) {
-            const sent = this.getSentSet();
-            return sent.has(String(qid));
+            return HostQuestionList.isPlayed(qid);
         }
         markQuestionSent(qid) {
-            const sent = this.getSentSet();
-            sent.add(String(qid));
-            this.saveSentSet(sent);
+            HostQuestionList.markPlayed(qid);
         }
         applySentStates() {
             document.querySelectorAll('.send-question-btn').forEach(btn => {
@@ -956,15 +956,6 @@ document.addEventListener('DOMContentLoaded', function() {
             btn.classList.remove('loading');
             btn.innerHTML = '<i data-lucide="send"></i> Send Question';
             btn.removeAttribute('title');
-            // Add "already sent" hint next to button if not already there
-            const wrapper = btn.closest('.d-flex');
-            if (wrapper && !wrapper.querySelector('.already-sent-hint')) {
-                const hint = document.createElement('span');
-                hint.className = 'already-sent-hint text-muted small';
-                hint.style.whiteSpace = 'nowrap';
-                hint.innerHTML = '<i data-lucide="check-circle" style="width:13px;height:13px;color:#6c757d;vertical-align:-2px;"></i> already sent';
-                wrapper.appendChild(hint);
-            }
             try { lucide.createIcons(); } catch(_) {}
             this.initializeLiveResponseState();
             this.updateSendQuestionAvailability();
@@ -977,9 +968,7 @@ document.addEventListener('DOMContentLoaded', function() {
             });
         }
         
-        // Reset all persisted and UI states for sent questions
         resetSentStates() {
-            try { localStorage.removeItem(this.getStorageKey()); } catch(_) {}
             document.querySelectorAll('.send-question-btn').forEach(btn => {
                 btn.classList.remove('loading');
                 btn.innerHTML = '<i data-lucide="send"></i> Send Question';
@@ -1011,6 +1000,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.sendSocketReady = true;
                 this.updateSendQuestionAvailability();
                 this.updateConnectionStatus(true);
+                this.advanceExpiredRound();
             };
             
             this.websocket.onmessage = (event) => {
@@ -1022,6 +1012,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 console.log('WebSocket disconnected');
                 this.sendSocketReady = false;
                 this.pendingQuestionId = null;
+                if (this.pendingPhaseAction === 'admin_next_round') this.pendingPhaseAction = null;
                 this.updateSendQuestionAvailability();
                 this.updateConnectionStatus(false);
                 // Attempt to reconnect after 3 seconds
@@ -1119,7 +1110,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 case 'quiz_ended':
                     window.unitTutorialNotice?.hide();
                     console.log('Quiz ended:', data.message);
-                    // Clear persisted sent state so a new session starts fresh
                     this.resetSentStates();
                     window.hostEndState?.apply({ message: data.message, event: data });
                     break;
@@ -1291,7 +1281,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
                     // Ask for confirmation if question was already sent
                     if (this.isQuestionSent(questionId)) {
-                        if (!confirm('This question has already been sent. Do you want to send it again?')) {
+                        if (!confirm('Diese Frage wurde bereits gespielt. Erneut ausw?hlen?')) {
                             return;
                         }
                     }
@@ -1367,7 +1357,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.websocket.send(JSON.stringify({
                     type: 'admin_end_quiz'
                 }));
-                //Immediately reset UI/local state on admin action
                 this.resetSentStates();
             }
         }
@@ -1476,7 +1465,8 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         sendNextRound() {
-            if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
+            if (this.isActive && !this.pendingPhaseAction && this.websocket?.readyState === WebSocket.OPEN) {
+                this.pendingPhaseAction = 'admin_next_round';
                 this.websocket.send(JSON.stringify({
                     type: 'admin_next_round',
                     ...this.hostActionContext()
@@ -1486,6 +1476,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
         onRoundsComplete() {
             clearInterval(this.questionTimer);
+            this.pendingPhaseAction = null;
+            this.autoNextRound.showForSet('');
             this.currentPhaseLabel = 'Runden abgeschlossen';
             const actions = document.querySelector('.question-actions');
             if (actions) {
@@ -1565,9 +1557,7 @@ document.addEventListener('DOMContentLoaded', function() {
             // Timer neu starten
             clearInterval(this.questionTimer);
             this.roundEndsAt = data.ends_at || null;
-            if (data.server_now) {
-                this.serverClockOffsetMs = Date.now() - new Date(data.server_now).getTime();
-            }
+            this.applyAuthoritativeMetadata(data);
             this.timedOutRound = null;
             this.startQuestionTimer();
             this.updateMonitorPhase();
@@ -1580,7 +1570,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (!Number.isFinite(endsAtMs)) return;
             this.currentPhaseLabel = 'Runde läuft';
             const update = () => {
-                const serverNowMs = Date.now() - this.serverClockOffsetMs;
+                const serverNowMs = this.estimatedServerNow();
                 const currentTime = Math.max(0, Math.ceil((endsAtMs - serverNowMs) / 1000));
                 if (timerElement) timerElement.textContent = currentTime;
                 this.updateMonitorPhase();
@@ -1822,14 +1812,17 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         onQuestionTimeout() {
-            console.log('Question timed out');
             this.currentPhaseLabel = 'Zeit abgelaufen';
             this.updateMonitorPhase();
-            if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
-                // Immer admin_next_round senden – auch bei letzter Runde.
-                // Der Server sendet dann question_rounds_complete (statt question_ended),
-                // damit Teilnehmer ihre letzte Antwort noch auto-submiten können.
-                this.websocket.send(JSON.stringify({ type: 'admin_next_round', ...this.hostActionContext() }));
+            this.advanceExpiredRound();
+        }
+
+        advanceExpiredRound() {
+            if (
+                this.timedOutRound === this.currentRoundIndex
+                && (this.isLastRound || this.autoNextRound.enabled())
+            ) {
+                this.sendNextRound();
             }
         }
         

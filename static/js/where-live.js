@@ -85,8 +85,9 @@
         if (q?.image_url) el('questionImage').src = q.image_url;
         el('whereMessage').textContent = status === 'completed' ? (reveal ? 'Spiel beendet – Auflösung der letzten Frage' : 'Gesamtergebnis') : status === 'inactive' ? 'Spiel pausiert' : reveal ? 'Gemeinsame Auflösung' : state.own_answer ? 'Markierung eingeloggt. Warte auf die gemeinsame Auflösung.' : q ? 'Markiere den gesuchten Ort auf der Karte.' : 'Warte auf die nächste Frage.';
         el('revealExplanation').textContent = reveal ? q?.explanation || '' : '';
-        map.update(state, {ownName: config.name, spectator: host, draft});
+        map.update(state, {ownName: config.name, spectator: host, showHostTarget: host, draft});
         if (host) {
+            window.HostQuestionList?.setPlayed(state.played_question_ids || []);
             const hostLayout = document.querySelector('[data-host-layout]');
             if (hostLayout) {
                 hostLayout.dataset.hostScreen = q ? (reveal ? 'review' : 'question') : 'overview';

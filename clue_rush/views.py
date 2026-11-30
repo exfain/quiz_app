@@ -1,4 +1,5 @@
 from games_hub.team_names import validate_join_name
+from games_hub.lobby_join import restore_hub_game_participant
 from django.shortcuts import render, get_object_or_404, redirect
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods, require_POST
@@ -49,18 +50,18 @@ def join_view(request):
             if quiz.status not in ['waiting', 'active', 'inactive']:
                 return JsonResponse({'success': False, 'error': 'This quiz is no longer accepting participants.'})
 
+            restored = restore_hub_game_participant(request, quiz, hub_session, participant_name)
+            if restored:
+                return JsonResponse({'success': True, 'participant_id': restored.pk, 'game_status': quiz.status})
+            if quiz.participants.filter(name__iexact=participant_name, hub_session_code=hub_session).exists():
+                return JsonResponse({'success': False, 'error': 'This name is already taken in this quiz.'})
+
             if hub_session:
                 current_count = quiz.participants.filter(hub_session_code=hub_session).count()
             else:
                 current_count = quiz.participants.count()
             if current_count >= quiz.max_participants:
                 return JsonResponse({'success': False, 'error': 'This quiz is full. Maximum participants reached.'})
-
-            name_qs = quiz.participants.filter(name__iexact=participant_name, hub_session_code=hub_session)
-            if hub_session:
-                name_qs = name_qs.filter(hub_session_code=hub_session)
-            if name_qs.exists():
-                return JsonResponse({'success': False, 'error': 'This name is already taken in this quiz.'})
 
             if hub_session:
                 participant, created = ClueRushParticipant.objects.get_or_create(

@@ -1,0 +1,39 @@
+{% if fullscreen_disclosure %}<details><summary>Optionen</summary>{% endif %}
+  <button class="participant-options-item" id="participant-fullscreen" type="button" disabled>Vollbild</button>
+  <div class="participant-options-control-hint" id="participant-fullscreen-status" role="status"></div>
+{% if fullscreen_disclosure %}</details>{% endif %}
+<script>
+(function () {
+  const button = document.getElementById('participant-fullscreen');
+  const status = document.getElementById('participant-fullscreen-status');
+  const page = document.documentElement;
+  if (!document.fullscreenEnabled || typeof page.requestFullscreen !== 'function' || typeof document.exitFullscreen !== 'function') {
+    status.textContent = 'Dieser Browser unterstützt hier kein Vollbild.';
+    return;
+  }
+
+  function updateFullscreenState() {
+    button.textContent = document.fullscreenElement ? 'Vollbild beenden' : 'Vollbild';
+    status.textContent = '';
+  }
+
+  document.addEventListener('fullscreenchange', updateFullscreenState);
+  button.addEventListener('click', async function () {
+    button.disabled = true;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await page.requestFullscreen({navigationUI: 'hide'});
+      }
+    } catch {
+      status.textContent = 'Der Browser konnte den Vollbildmodus nicht wechseln.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  updateFullscreenState();
+  button.disabled = false;
+})();
+</script>

@@ -388,6 +388,7 @@ class HubConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
         await self.send_json({
             'type': 'players_recalled_to_lobby',
             'session_code': event.get('session_code', self.session_code),
+            'last_recalled_at': event.get('last_recalled_at'),
         })
 
     async def session_ended(self, event):

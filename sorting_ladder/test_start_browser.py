@@ -2,6 +2,7 @@ import os
 import random
 import string
 import time
+from pathlib import Path
 
 os.environ.setdefault('DJANGO_ALLOW_ASYNC_UNSAFE', '1')
 
@@ -13,6 +14,7 @@ from games_hub.models import HubGameStep, HubSession
 from games_hub.playwright_e2e import install_browser_test_stubs, start_chromium_browser
 
 from .models import (
+    RoundSubmission,
     SortingItem,
     SortingLadderGame,
     SortingLadderSession,
@@ -280,10 +282,67 @@ class SortingLadderStartBrowserFlowTests(_BrowserLiveServerTestCase):
         page.wait_for_selector('#submitRoundBtn:not([disabled])', timeout=self.TIMEOUT)
         page.click('#submitRoundBtn')
 
+    def test_both_players_can_play_round_two_after_round_one_expires(self):
+        question = self.regular_questions[0]
+        question.round_time_limit = 8
+        question.save(update_fields=['round_time_limit'])
+        self._start_normal_game()
+        for page in self.participant_pages:
+            page.wait_for_selector('#sessionGameStartIntro[hidden]', state='attached', timeout=self.LONG_TIMEOUT)
+        self._send_question(question)
+        self._open_round()
+        self.assertFalse(self.host_page.locator('#autoNextRound').is_checked())
+        for page in self.participant_pages:
+            self._submit_round(page)
+        self.host_page.wait_for_function('window.adminGameMonitor?.currentPhaseLabel === "Alle Antworten eingeloggt"')
+        for page in self.participant_pages:
+            page.wait_for_function('window.sortingPlayer?.roundTimerEnded && window.sortingPlayer.isInputLocked')
+        self.host_page.wait_for_function('window.adminGameMonitor?.roundTimerExpired')
+        self.assertEqual(self.host_page.evaluate('window.adminGameMonitor.currentRoundNumber'), 1)
+        self.host_page.click('#startNextRoundBtn')
+        self.host_page.wait_for_function('window.adminGameMonitor?.currentRoundNumber === 2')
+        for index, page in enumerate(self.participant_pages):
+            page.wait_for_function("""() => window.sortingPlayer?.currentRound === 2
+                && window.sortingPlayer.roundTimeLeft > 0 && !window.sortingPlayer.isInputLocked""", timeout=5000)
+            if index == 0 and os.environ.get('QUIZ_QA_ROOT'):
+                page.locator('#topicState').screenshot(
+                    path=Path(os.environ['QUIZ_QA_ROOT']) / 'sortieren-runde-zwei.png',
+                )
+            self._submit_round(page)
+        self.host_page.wait_for_function('window.adminGameMonitor?.currentPhaseLabel === "Alle Antworten eingeloggt"')
+        self.assertEqual(RoundSubmission.objects.filter(
+            quiz=self.quiz, question=question, round_number=2, is_correct=True,
+        ).count(), 2)
+
+    def test_enabled_checkbox_starts_next_sorting_round_after_deadline(self):
+        question = self.regular_questions[0]
+        question.round_time_limit = 10
+        question.save(update_fields=['round_time_limit'])
+        self._start_normal_game()
+        for page in self.participant_pages:
+            page.wait_for_selector('#sessionGameStartIntro[hidden]', state='attached', timeout=self.LONG_TIMEOUT)
+        self._send_question(question)
+        self.host_page.locator('#autoNextRound').check()
+        if os.environ.get('QUIZ_QA_ROOT'):
+            self.host_page.screenshot(path=Path(os.environ['QUIZ_QA_ROOT']) / 'sortieren-automatischer-rundenstart.png')
+        self._open_round()
+        self.assertTrue(self.host_page.locator('#autoNextRound').is_checked())
+
+        for page in self.participant_pages:
+            self._submit_round(page)
+            self.assertEqual(page.evaluate('window.sortingPlayer.currentRound'), 1)
+        self.host_page.wait_for_function('window.adminGameMonitor?.currentRoundNumber === 2', timeout=self.TIMEOUT)
+        for page in self.participant_pages:
+            page.wait_for_function('window.sortingPlayer?.currentRound === 2 && !window.sortingPlayer.isInputLocked')
+
+        self.host_page.wait_for_function('window.adminGameMonitor?.roundTimerExpired', timeout=self.TIMEOUT)
+        self.assertEqual(self.host_page.evaluate('window.adminGameMonitor.currentRoundNumber'), 2)
+        self.assertTrue(self.host_page.locator('#endQuestionBtn').is_visible())
+
     def _play_question(self, question):
         self._send_question(question)
+        self._open_round()
         for expected_round in (1, 2):
-            self._open_round()
             for page in self.participant_pages:
                 page.wait_for_function(
                     '(roundNumber) => window.sortingPlayer?.currentRound === roundNumber',
@@ -291,6 +350,7 @@ class SortingLadderStartBrowserFlowTests(_BrowserLiveServerTestCase):
                     timeout=self.LONG_TIMEOUT,
                 )
                 self._submit_round(page)
+            self.assertEqual(self.host_page.locator('#revealSortingContentBtn, #openSortingRoundBtn').count(), 0)
             self.host_page.wait_for_function(
                 '() => window.adminGameMonitor?.allAnswersInRound === true',
                 timeout=self.TIMEOUT,

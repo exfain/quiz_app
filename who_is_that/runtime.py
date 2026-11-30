@@ -136,6 +136,7 @@ def save_answer(room_code, participant_name, hub_session_code, user_answer, time
             'answer_id': answer.id,
             'game_id': quiz.id,
             'question_id': answer.question_id,
+            'round_number': answer.round_number,
             'participant_id': participant.id,
             'hub_session_code': participant.hub_session_code,
             'user_answer': answer.user_answer,

@@ -100,7 +100,7 @@ class WerWeissMehrRuntimeTests(TestCase):
         self.thueringen = WerWeissMehrAnswerOption.objects.create(
             question=self.question,
             canonical_text='Thüringen',
-            aliases=['Thueringen'],
+            aliases=['Thuringia'],
         )
         self.question.recalculate_answer_sort_order()
         self.game.selected_questions.add(self.question)
@@ -152,7 +152,7 @@ class WerWeissMehrRuntimeTests(TestCase):
         self.assertIn('correctionDrafts.has(responseId)', source)
         self.assertIn('correctionDrafts.delete(id);', source)
         self.assertIn(
-            "const context = `${s.question?.id || ''}:${s.current_round || 0}`;",
+            "const context = `${s.current_set_id || ''}:${s.question?.id || ''}:${s.current_round || 0}`;",
             source,
         )
         render_responses = source.split('function renderResponses(s) {', 1)[1].split(
@@ -197,7 +197,7 @@ class WerWeissMehrRuntimeTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('class="tiles wwm-target-grid" role="list"', content)
         self.assertIn('id="answerSlot" class="wwm-answer-slot"', content)
-        self.assertIn('class="btn btn-primary btn-lg vhs-action-button wwm-submit-button"', content)
+        self.assertIn('class="btn btn-primary btn-lg submit-answer vhs-action-button wwm-submit-button"', content)
         self.assertIn('class="wwm-answer-controls"', content)
         self.assertIn("answerSlot.classList.toggle(\n        'is-reserved'", template_source)
         self.assertIn("answerSlot.getBoundingClientRect().height", template_source)
@@ -284,11 +284,12 @@ class WerWeissMehrRuntimeTests(TestCase):
 
         self.assertEqual(state['current_set_number'], 1)
 
-    def test_normalization_accepts_umlauts_and_aliases(self):
+    def test_normalization_accepts_umlauts_and_ignores_legacy_aliases(self):
         self.assertEqual(normalize_answer_text(' Thüringen '), 'thueringen')
         self.assertEqual(normalize_answer_text('Thueringen'), 'thueringen')
         self.assertEqual(normalize_answer_text('Nordrhein-Westfalen'), 'nordrhein westfalen')
         self.assertEqual(self.question.find_matching_answer('Thueringen'), self.thueringen)
+        self.assertIsNone(self.question.find_matching_answer('Thuringia'))
 
     def test_start_quiz_initializes_runtime_after_guard_activation(self):
         self.game.status = 'active'
@@ -785,6 +786,9 @@ class WerWeissMehrAdminIntegrationTests(TestCase):
             content_type='application/json',
         )
         self.assertEqual(response.status_code, 200)
+        session.steps.filter(game_key='wer_weiss_mehr', room_code=game.room_code).update(
+            intro_ends_at=timezone.now() - timedelta(seconds=5),
+        )
         return response.json()
 
     def test_create_custom_game_can_create_and_select_inline_set(self):
@@ -810,6 +814,9 @@ class WerWeissMehrAdminIntegrationTests(TestCase):
         self.assertEqual(game.selected_questions.count(), 1)
         question = game.selected_questions.get()
         self.assertEqual(question.answers.count(), 2)
+        self.assertTrue(all(answer.aliases == [] for answer in question.answers.all()))
+        detail = self.client.get(reverse('admin_dashboard:get_wer_weiss_mehr_question_detail', args=[question.pk]))
+        self.assertNotContains(detail, 'aliases')
 
         state = build_game_state(game)
         self.assertEqual(len(state['available_questions']), 1)
@@ -874,6 +881,8 @@ class WerWeissMehrAdminIntegrationTests(TestCase):
         self.assertTrue(payload['success'])
         self.assertEqual(payload['game_status'], 'active')
         self.assertEqual(len(payload['available_questions']), 1)
+        self.assertEqual(payload['intro']['game_number'], 1)
+        self.assertTrue(payload['intro']['intro_active'])
         game.refresh_from_db()
         self.assertEqual(game.status, 'active')
         self.assertIsNotNone(game.started_at)
@@ -2124,6 +2133,7 @@ class WerWeissMehrAdminIntegrationTests(TestCase):
         self.assertEqual(game.status, 'active')
         self.assertIsNotNone(game.started_at)
         self.assertEqual(HubGameParticipantSnapshot.objects.filter(game_step=step, included_in_scoring=True).count(), 3)
+        HubGameStep.objects.filter(pk=step.pk).update(intro_ends_at=timezone.now() - timedelta(seconds=5))
 
         for nickname in ['Anna', 'Ben', 'Carla']:
             response = self.client.post(

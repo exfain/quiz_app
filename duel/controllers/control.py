@@ -4,6 +4,7 @@ from django.db import transaction, connection
 from django.db.models import Sum
 from django.utils import timezone
 from games_hub.authoritative_state import _retry_sqlite_locked
+from games_hub.game_intro import intro_blocks_question_start
 from games_hub.models import HubParticipant
 from ..commands import ActorContext, CommandRejected, HandlerResult, execute_action
 from ..contracts import RoundOutcome, RoundResult
@@ -123,7 +124,7 @@ def start_round(*, instance_id, unit_id, actor, client_action_id):
         state = _state(context)
         if state.phase != Phase.PREPARED or context.instance.match_status != "in_progress": return _reject("invalid_phase")
         now = timezone.now()
-        if context.instance.hub_game_step.intro_ends_at and now < context.instance.hub_game_step.intro_ends_at: return _reject("intro_not_finished")
+        if intro_blocks_question_start(context.instance.hub_game_step, at=now): return _reject("intro_not_finished")
         context.unit.status, context.unit.started_at = "active", now
         context.unit.full_clean(); context.unit.save(update_fields=["status", "started_at", "updated_at"])
         if context.instance.game_key == "bid":

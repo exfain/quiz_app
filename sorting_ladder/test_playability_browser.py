@@ -1,5 +1,6 @@
 import os, json, time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import patch
 from asgiref.sync import async_to_sync
 from channels.testing import ChannelsLiveServerTestCase
@@ -53,8 +54,8 @@ class SortingPlayabilityBrowserTests(ChannelsLiveServerTestCase):
             c.close()
         time.sleep(0.15)
 
-    def page(self, theme='standard', host=False):
-        c = self.browser.new_context()
+    def page(self, theme='standard', host=False, **options):
+        c = self.browser.new_context(**options)
         self.contexts.append(c)
         install_browser_test_stubs(c)
         c.add_init_script('localStorage.setItem("participant_interface_theme",' + json.dumps(theme) + ');')
@@ -122,6 +123,66 @@ class SortingPlayabilityBrowserTests(ChannelsLiveServerTestCase):
         pages[1].wait_for_timeout(250)
         self.assertEqual(m.RoundSubmission.objects.count(), 2)
         self.assertFalse(self.errors)
+
+    def test_touch_drops_above_below_and_between_ladder_rows(self):
+        middle = self.items[2]
+        self.question.starting_item = middle
+        self.question.save(update_fields=['starting_item'])
+        self.start()
+        pages = []
+        for player in (self.alice, self.bob):
+            page = self.page('vhs', is_mobile=True, has_touch=True, viewport={'width': 390, 'height': 1100})
+            page.goto(self.url(player.name))
+            self.ready(page)
+            pages.append(page)
+        alice, bob = pages
+
+        def drag(page, item, position):
+            touch = page.context.new_cdp_session(page)
+            rows = page.locator('#ladderContainer .ladder-row')
+            card = page.locator(f'#itemPool .answer-card[data-item-id="{item.pk}"]')
+            card.scroll_into_view_if_needed()
+            source = card.bounding_box()
+            bounds = [row.bounding_box() for row in rows.all()]
+            to_x = bounds[0]['x'] + bounds[0]['width'] / 2
+            if position == 0:
+                to_y = bounds[0]['y'] - 4
+            elif position == len(bounds):
+                to_y = bounds[-1]['y'] + bounds[-1]['height'] + 4
+            else:
+                above, below = bounds[position - 1:position + 1]
+                to_y = (above['y'] + above['height'] + below['y']) / 2
+            from_x, from_y = source['x'] + source['width'] / 2, source['y'] + source['height'] / 2
+            touch.send('Input.dispatchTouchEvent', {
+                'type': 'touchStart', 'touchPoints': [{'x': from_x, 'y': from_y}],
+            })
+            for i in range(1, 9):
+                touch.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{
+                    'x': from_x + (to_x - from_x) * i / 8,
+                    'y': from_y + (to_y - from_y) * i / 8,
+                }]})
+            page.wait_for_selector(f'.triangle-container.over[data-position="{position}"]')
+            if position == 1 and len(bounds) == 2 and os.environ.get('QUIZ_QA_ROOT'):
+                page.locator('#topicLayout').screenshot(path=Path(os.environ['QUIZ_QA_ROOT']) / 'sortieren-touch.png')
+            touch.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+            page.wait_for_selector('#submitRoundBtn:not([disabled])')
+            self.assertEqual(rows.nth(position).get_attribute('data-item-id'), str(item.pk))
+            page.click('#submitRoundBtn')
+            page.wait_for_function('window.auditPlayer?.pendingRoundResult?.is_correct === true')
+
+        drag(bob, self.items[3], 1)
+        drag(alice, self.items[0], 0)
+        self.operate(lambda: async_to_sync(self.consumer.start_next_round_db)(self.quiz.pk))
+        alice.reload()
+        self.ready(alice)
+        self.assertEqual(alice.locator('#ladderContainer .ladder-row').count(), 2)
+        drag(alice, self.items[1], 1)
+        self.assertEqual(list(m.RoundSubmission.objects.filter(participant=self.alice).order_by('round_number')
+            .values_list('all_elements', flat=True)), [
+            [self.items[0].pk, middle.pk],
+            [self.items[0].pk, self.items[1].pk, middle.pk],
+        ])
+        self.assertFalse(self.errors, self.errors)
 
     def test_pending_order_and_confirmed_lock_survive_reload(self):
         self.start()

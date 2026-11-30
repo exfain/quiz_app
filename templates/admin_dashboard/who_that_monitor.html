@@ -211,14 +211,6 @@
                                     </div>
                                     {% endif %}
                                     
-                                    <div class="scoring-display">
-                                        <div class="scoring-label">Scoring:</div>
-                                        <div
-                                            class="scoring-value"
-                                            id="currentQuestionScoringValue">
-                                            1 point for a correct answer, 0 for an incorrect answer.
-                                        </div>
-                                    </div>
                                 </div>
                                 
                                 <div class="question-actions">
@@ -968,6 +960,8 @@ document.addEventListener('DOMContentLoaded', function() {
             this.roomCode = '{{ quiz.room_code|escapejs }}';
             this.gameId = Number('{{ quiz.id }}') || 0;
             this.currentQuestionId = {% if display_question %}Number('{{ display_question.id }}') || null{% else %}null{% endif %};
+            this.currentResponseRound = {{ response_round_number|default:0 }};
+            this.latestResponsesRequest = 0;
             this.reviewQuestionId = {% if review_question_id %}Number('{{ review_question_id }}') || null{% else %}null{% endif %};
             this.isQuestionActive = {% if is_display_question_active %}true{% else %}false{% endif %};
             this.questionPhase = '{{ question_phase|default:""|escapejs }}';
@@ -982,9 +976,6 @@ document.addEventListener('DOMContentLoaded', function() {
             if (this.activeHubSessionCode) {
                 responsesUrl.searchParams.set('hub_session', this.activeHubSessionCode);
             }
-            if (this.reviewQuestionId) {
-                responsesUrl.searchParams.set('review_question', String(this.reviewQuestionId));
-            }
             this.responsesApiUrl = responsesUrl.toString();
             this.websocket = null;
             this.isActive = '{{ quiz.status|escapejs }}' === 'active';
@@ -994,28 +985,11 @@ document.addEventListener('DOMContentLoaded', function() {
             this.init();
         }
 
-                getStorageKey() {
-            return `quiz_sent_${this.roomCode}`;
-        }
-        getSentSet() {
-            try {
-                const raw = localStorage.getItem(this.getStorageKey());
-                if (!raw) return new Set();
-                const arr = JSON.parse(raw);
-                return new Set(Array.isArray(arr) ? arr : []);
-            } catch (_) { return new Set(); }
-        }
-        saveSentSet(sentSet) {
-            try { localStorage.setItem(this.getStorageKey(), JSON.stringify([...sentSet])); } catch(_) {}
-        }
         isQuestionSent(qid) {
-            const sent = this.getSentSet();
-            return sent.has(String(qid));
+            return HostQuestionList.isPlayed(qid);
         }
         markQuestionSent(qid) {
-            const sent = this.getSentSet();
-            sent.add(String(qid));
-            this.saveSentSet(sent);
+            HostQuestionList.markPlayed(qid);
         }
         applySentStates() {
             document.querySelectorAll('.send-question-btn').forEach(btn => {
@@ -1030,22 +1004,11 @@ document.addEventListener('DOMContentLoaded', function() {
             btn.classList.remove('loading');
             btn.innerHTML = '<i data-lucide="send"></i> FRAGE SENDEN';
             btn.removeAttribute('title');
-            // Add "already sent" hint next to button if not already there
-            const wrapper = btn.closest('.d-flex');
-            if (wrapper && !wrapper.querySelector('.already-sent-hint')) {
-                const hint = document.createElement('span');
-                hint.className = 'already-sent-hint text-muted small';
-                hint.style.whiteSpace = 'nowrap';
-                hint.innerHTML = '<i data-lucide="check-circle" style="width:13px;height:13px;color:#6c757d;vertical-align:-2px;"></i> already sent';
-                wrapper.appendChild(hint);
-            }
             try { lucide.createIcons(); } catch(_) {}
             this.initializeLiveResponseState();
         }
         
-        // Reset all persisted and UI states for sent questions
         resetSentStates() {
-            try { localStorage.removeItem(this.getStorageKey()); } catch(_) {}
             document.querySelectorAll('.send-question-btn').forEach(btn => {
                 btn.disabled = false;
                 btn.classList.remove('loading');
@@ -1107,10 +1070,14 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         fetchResponses() {
-            fetch(this.responsesApiUrl)
+            if (!this.currentQuestionId) return;
+            const responsesUrl = new URL(this.responsesApiUrl);
+            if (this.reviewQuestionId) responsesUrl.searchParams.set('review_question', String(this.reviewQuestionId));
+            const request = ++this.latestResponsesRequest;
+            return fetch(responsesUrl, {cache: 'no-store'})
             .then(r => r.json())
             .then(data => {
-                if (data.success && data.responses) {
+                if (request === this.latestResponsesRequest && data.success && data.responses) {
                     this.replaceLiveResponses(data.responses);
                 }
             })
@@ -1131,9 +1098,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         isLiveResponseRelevant(response) {
-            const currentQuestionId = Number(this.currentQuestionId || 0);
-            const responseQuestionId = Number(response?.question_id || 0);
-            if (!currentQuestionId || !responseQuestionId || responseQuestionId !== currentQuestionId) {
+            if (!HostResponseList.matchesRound(response, this.currentQuestionId, this.currentResponseRound)) {
                 return false;
             }
 
@@ -1241,11 +1206,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     
                 case 'question_prepared':
                     window.unitTutorialNotice?.setFromPayload(data);
-                    this.currentQuestionId = Number(data.question?.id || 0) || null;
-                    this.reviewQuestionId = null;
-                    this.isQuestionActive = true;
+                    this.setLiveQuestion(data);
                     document.getElementById('questionEndedStatus')?.remove();
-                    this.resetLiveResponseStateForQuestion();
                     if (data.question?.id) {
                         this.markQuestionSent(data.question.id);
                     }
@@ -1258,12 +1220,11 @@ document.addEventListener('DOMContentLoaded', function() {
 
                 case 'question_started':
                     window.unitTutorialNotice?.setFromPayload(data);
-                    this.currentQuestionId = Number(data.question?.id || 0) || null;
-                    this.reviewQuestionId = null;
-                    this.isQuestionActive = true;
+                    this.setLiveQuestion(data);
                     document.getElementById('questionEndedStatus')?.remove();
                     if (data.question?.id) this.markQuestionSent(data.question.id);
-                    if (!document.getElementById('activeQuestion')) {
+                    if (!document.getElementById('activeQuestion')
+                        || (this.answeringAllowed && !document.getElementById('questionTimeLeft'))) {
                         location.reload();
                     } else {
                         this.scheduleAutomaticQuestionStartRefresh();
@@ -1277,7 +1238,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     window.unitTutorialNotice?.hide();
                     this.isQuestionActive = false;
                     console.log('Question ended:', data.message);
-                    this.enterQuestionReviewMode(this.currentQuestionId || this.reviewQuestionId);
+                    this.enterQuestionReviewMode(data.question_id || this.currentQuestionId);
                     break;
                     
                 case 'quiz_ended':
@@ -1287,7 +1248,6 @@ document.addEventListener('DOMContentLoaded', function() {
                     this.reviewQuestionId = null;
                     this.isQuestionActive = false;
                     this.resetLiveResponseStateForQuestion();
-                    // Clear persisted sent state so a new session starts fresh
                     this.resetSentStates();
                     window.hostEndState?.apply({ message: data.message, event: data });
                     break;
@@ -1443,7 +1403,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                     // Ask for confirmation if question was already sent
                     if (this.isQuestionSent(questionId)) {
-                        if (!confirm('This question has already been sent. Do you want to send it again?')) {
+                        if (!confirm('Diese Frage wurde bereits gespielt. Erneut ausw?hlen?')) {
                             return;
                         }
                     }
@@ -1547,7 +1507,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.websocket.send(JSON.stringify({
                     type: 'admin_end_quiz'
                 }));
-                // Immediately reset UI/local state on admin action
                 this.resetSentStates();
             }
         }
@@ -1694,10 +1653,11 @@ document.addEventListener('DOMContentLoaded', function() {
         
         startQuestionTimer() {
             {% if display_question and question_answering_open %}
-            const deadline = Date.parse('{{ question_runtime.answering_deadline_at|default:""|escapejs }}');
+            const deadline = Date.parse('{{ host_answer_deadline|date:"c"|escapejs }}'
+                || '{{ question_runtime.answering_deadline_at|default:""|escapejs }}');
             const serverNow = Date.parse('{{ question_runtime.server_now|default:""|escapejs }}');
             const receivedAt = performance.now();
-            if (!Number.isFinite(deadline)) return;
+            if (!this.isActive || !Number.isFinite(deadline)) return;
             const tick = () => {
                 const now = Number.isFinite(serverNow) ? serverNow + performance.now() - receivedAt : Date.now();
                 const left = Math.max(0, Math.ceil((deadline - now) / 1000));
@@ -1740,8 +1700,20 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         resetLiveResponseStateForQuestion() {
+            ++this.latestResponsesRequest;
             this.liveResponseState = new Map();
             this.renderLiveResponseState();
+        }
+
+        setLiveQuestion(data) {
+            const questionId = Number(data.question?.id) || null;
+            const round = Number(data.question?.round_number ?? this.currentResponseRound);
+            const changed = questionId !== this.currentQuestionId || round !== this.currentResponseRound;
+            this.currentQuestionId = questionId;
+            this.currentResponseRound = round;
+            this.reviewQuestionId = null;
+            this.isQuestionActive = true;
+            if (changed) this.resetLiveResponseStateForQuestion();
         }
 
         renderLiveResponseState() {
@@ -1862,8 +1834,9 @@ document.addEventListener('DOMContentLoaded', function() {
                     throw new Error(data.error || 'Unable to mark this answer as correct.');
                 }
 
-                this.liveResponseState.set(String(data.answer_id), data);
-                this.renderLiveResponseState();
+                if (!this.isLiveResponseRelevant(data)) return;
+                ++this.latestResponsesRequest;
+                this.addLiveResponse(data);
 
                 const scoreEl = document.getElementById(`score-${data.participant_id}`);
                 if (scoreEl) scoreEl.textContent = `${data.total_score} P.`;
@@ -1891,12 +1864,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         onQuestionTimeout() {
-            console.log('Question timed out');
-            if (this.websocket && this.websocket.readyState === WebSocket.OPEN) {
-                this.websocket.send(JSON.stringify({
-                    type: 'admin_end_question', question_id: this.currentQuestionId, round_number: {{ quiz_session.current_question_number|default:0 }}
-                }));
-            }
+            location.replace(this.getMonitorUrl(this.currentQuestionId));
         }
         
         shareRoomCode() {

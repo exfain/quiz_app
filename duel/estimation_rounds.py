@@ -14,6 +14,7 @@ from uuid import UUID
 
 from django.db import connection
 from django.utils import timezone
+from games_hub.game_intro import intro_blocks_question_start
 
 from .commands import ActorContext, ActionContext, ActionResult, CommandRejected, HandlerResult, execute_action
 from .contracts import MatchStatus
@@ -107,8 +108,7 @@ def start_estimation_round(*, instance_id: UUID, unit_id: int, actor: ActorConte
             return _reject("unit_has_input_history")
         now = timezone.now()
         step = context.instance.hub_game_step
-        if (step.game_format in {'duel', 'tournament'} and step.intro_ends_at is not None
-                and now < step.intro_ends_at):
+        if intro_blocks_question_start(step, at=now):
             return _reject('intro_not_finished')
         try:
             deadline = now + duration

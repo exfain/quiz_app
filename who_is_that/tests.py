@@ -2114,6 +2114,27 @@ class WhoThatHostManualCorrectTests(TestCase):
         self.assertFalse(live_response["is_correct"])
         self.assertTrue(live_response["can_mark_correct"])
 
+    def test_live_responses_do_not_label_a_fuzzy_match_as_a_host_correction(self):
+        session = HubSession.objects.create(code='WTMATCH', name='Text matching', text_match_threshold=90)
+        question = WhoThatQuestion.objects.create(
+            question_text='Which person?', image=self._image_file(),
+            correct_answer='Ada Lovelace', created_by=self.user,
+        )
+        quiz = WhoThatQuiz.objects.create(
+            creator=self.user, status='active', current_question=question, started_at=timezone.now(),
+        )
+        participant = WhoThatParticipant.objects.create(quiz=quiz, name='Alice', hub_session_code=session.code)
+        WhoThatAnswer.objects.create(
+            quiz=quiz, question=question, participant=participant, user_answer='Ada Lovelac', time_taken=1,
+        )
+
+        response = self.client.get(
+            reverse('admin_dashboard:api_who_that_live_responses', args=[quiz.room_code]),
+            {'hub_session': session.code},
+        ).json()['responses'][0]
+        self.assertTrue(response['is_correct'])
+        self.assertFalse(response['is_manual_override'])
+
     def test_live_responses_only_include_current_session_current_question_and_current_run(self):
         current_question = WhoThatQuestion.objects.create(
             question_text="Current live question",

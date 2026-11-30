@@ -331,7 +331,6 @@
 
   .submit-answer,
   #logRoundBtn,
-  .wwm-card #submitBtn,
   .game-card #submitBtn {
     width: auto !important;
     min-width: min(100%, 9rem);
@@ -351,7 +350,6 @@
 
   .submit-answer > svg,
   #logRoundBtn > svg,
-  .wwm-card #submitBtn > svg,
   .game-card #submitBtn > svg {
     display: none !important;
   }
@@ -1092,9 +1090,18 @@
     cursor: pointer;
   }
 
-  .participant-options-item:hover,
-  .participant-options-item:focus {
+  .participant-options-item:not(:disabled):hover,
+  .participant-options-item:not(:disabled):focus {
     background: #1f2937;
+  }
+
+  .participant-options-item:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  .participant-options-fullscreen {
+    margin-top: 0.5rem;
   }
 
   .participant-options-panel {
@@ -2352,6 +2359,9 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
         </div>
         <button class="participant-interface-reset" id="participant-interface-reset" type="button">Zurücksetzen</button>
       </section>
+      <div class="participant-options-fullscreen">
+        {% include 'includes/_participant_fullscreen.html' %}
+      </div>
     </div>
   </div>
 </div>
@@ -2518,6 +2528,7 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
   var LS_THEME = 'participant_interface_theme';
   var LS_SCORE_POSITION = 'participant_interface_score_position';
   var LS_SCORE_DRAG_POSITION = 'participant_interface_score_drag_position';
+  var LS_SCORE_SCALE = 'participant_interface_score_scale';
   var LS_SCORE_COLLAPSED = 'participant_interface_score_collapsed';
   var LS_CUSTOM_COLORS_ENABLED = 'participant_interface_custom_colors_enabled';
   var LS_BACKGROUND_COLOR = 'participant_interface_background_color';
@@ -2535,6 +2546,8 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
   var DEFAULT_SCORE_POSITION = 'bottom-left';
   var SCORE_POSITIONS = ['bottom-left', 'top-left', 'top-right', 'bottom-right'];
   var SCORE_DRAG_THRESHOLD = 7;
+  var MIN_SCORE_SCALE = 0.4;
+  var scoreWidgetScale = 1;
   var DEFAULT_BACKGROUND_COLOR = '#d0d6b4';
   var DEFAULT_TEXT_COLOR = '#111827';
   var DEFAULT_ACCENT_COLOR = '#a3a88d';
@@ -3406,7 +3419,7 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
     var body = document.createElement('span');
     body.className = 'vhs-question-body';
     body.textContent = remainingQuestion;
-    question.replaceChildren(lead, body);
+    question.replaceChildren(lead, ' ', body);
 
   }
 
@@ -3593,6 +3606,12 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
         '.game-state:not(.d-none) .time-left'
       ].join(', '));
     var timer = shell.querySelector('.vhs-theme-timer');
+    if (timer) {
+      var compactTimer = window.matchMedia('(max-width: 640px), (max-height: 600px)').matches;
+      var footer = shell.querySelector('.vhs-theme-footer');
+      if (compactTimer && timer.parentElement === footer) shell.querySelector('.vhs-theme-header').after(timer);
+      if (!compactTimer && timer.parentElement !== footer) footer.appendChild(timer);
+    }
     var timerValue = timerSource ? parseVhsTimerValue(timerSource.textContent) : null;
     var whoTimerMaximum = timerSource && timerSource.id === 'playerSetTimeLeft'
       ? parseVhsTimerValue(timerSource.dataset.vhsTimerMaximum)
@@ -3845,6 +3864,7 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
     scoreWidget.appendChild(scoreWidgetButton);
     scoreWidget.appendChild(scoreWidgetBody);
     document.body.appendChild(scoreWidget);
+    applyScoreWidgetScale(Number(getStoredValue(LS_SCORE_SCALE) || 1));
 
     scoreWidgetButton.addEventListener('click', function (event) {
       if (suppressScoreWidgetClick) {
@@ -4011,9 +4031,43 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
     window.setTimeout(function () { suppressScoreWidgetClick = false; }, 0);
   }
 
+  function applyScoreWidgetScale(scale) {
+    scoreWidgetScale = Number.isFinite(scale) ? Math.max(MIN_SCORE_SCALE, Math.min(1, scale)) : 1;
+    document.documentElement.style.setProperty('--participant-score-dot-scale', scoreWidgetScale);
+    scheduleVhsScoreWidgetLayout();
+  }
+
   function enableScoreWidgetDragging() {
     if (!scoreWidgetButton) return;
+    var touches = new Map();
+    var pinch = null;
+
+    function touchDistance(ids) {
+      var first = touches.get(ids[0]);
+      var second = touches.get(ids[1]);
+      return first && second ? Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY) : 0;
+    }
+
     scoreWidgetButton.addEventListener('pointerdown', function (event) {
+      if (event.pointerType === 'touch' && document.documentElement.dataset.participantTheme === 'vhs') {
+        touches.set(event.pointerId, event);
+        if (touches.size >= 2) {
+          if (!pinch) {
+            var ids = Array.from(touches.keys()).slice(0, 2);
+            pinch = {
+              ids: ids,
+              distance: Math.max(1, touchDistance(ids)),
+              scale: scoreWidgetScale,
+              position: scoreWidget.classList.contains('qa-score-widget--custom-position')
+                ? scoreWidget.getBoundingClientRect() : null,
+            };
+            scoreWidgetDragState = null;
+            suppressScoreWidgetClick = true;
+            scoreWidget.classList.remove('is-dragging');
+          }
+          return;
+        }
+      }
       if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
       var rect = scoreWidget.getBoundingClientRect();
       suppressScoreWidgetClick = false;
@@ -4032,6 +4086,15 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
       }
     });
     scoreWidgetButton.addEventListener('pointermove', function (event) {
+      if (touches.has(event.pointerId)) touches.set(event.pointerId, event);
+      if (pinch) {
+        var distance = touchDistance(pinch.ids);
+        if (!distance) return;
+        event.preventDefault();
+        applyScoreWidgetScale(pinch.scale * distance / pinch.distance);
+        if (pinch.position) applyScoreWidgetDragPixels(pinch.position.left, pinch.position.top);
+        return;
+      }
       if (!scoreWidgetDragState || event.pointerId !== scoreWidgetDragState.pointerId) return;
       var deltaX = event.clientX - scoreWidgetDragState.startX;
       var deltaY = event.clientY - scoreWidgetDragState.startY;
@@ -4046,8 +4109,21 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
         scoreWidgetDragState.startTop + deltaY
       );
     });
-    scoreWidgetButton.addEventListener('pointerup', finishScoreWidgetDrag);
-    scoreWidgetButton.addEventListener('pointercancel', finishScoreWidgetDrag);
+    function finishGesture(event) {
+      if (!touches.delete(event.pointerId) || !pinch) {
+        finishScoreWidgetDrag(event);
+        return;
+      }
+      event.preventDefault();
+      if (touches.size) return;
+      if (pinch.position) saveScoreWidgetDragPosition();
+      setStoredValue(LS_SCORE_SCALE, String(scoreWidgetScale));
+      pinch = null;
+      window.setTimeout(function () { suppressScoreWidgetClick = false; }, 0);
+    }
+
+    scoreWidgetButton.addEventListener('pointerup', finishGesture);
+    scoreWidgetButton.addEventListener('pointercancel', finishGesture);
   }
 
   function applyScoreWidgetCollapsed(collapsed) {
@@ -4272,6 +4348,7 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
     removeStoredValue(LS_THEME);
     removeStoredValue(LS_SCORE_POSITION);
     removeStoredValue(LS_SCORE_DRAG_POSITION);
+    removeStoredValue(LS_SCORE_SCALE);
     removeStoredValue(LS_SCORE_COLLAPSED);
     removeStoredValue(LS_CUSTOM_COLORS_ENABLED);
     removeStoredValue(LS_BACKGROUND_COLOR);
@@ -4281,6 +4358,7 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
     removeStoredValue(LS_HIGH_CONTRAST);
     removeStoredValue(LS_INVERT_COLORS);
     applyFontScale(DEFAULT_FONT_SCALE);
+    applyScoreWidgetScale(1);
     applyTheme(DEFAULT_THEME);
     applyScoreWidgetPosition(DEFAULT_SCORE_POSITION);
     applyScoreWidgetCollapsed(false);
@@ -4393,6 +4471,7 @@ html[data-participant-theme="arcade"] .qa-arcade-wait-loader-10::before {
   });
 
   applyFontScale(readFontScale());
+  window.addEventListener('resize', scheduleVhsSync);
   applyTheme(readTheme());
   applyScoreWidgetPosition(readScorePosition());
   applyScoreWidgetCollapsed(readScoreCollapsed());

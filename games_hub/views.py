@@ -5,7 +5,8 @@ import string
 import json
 import logging
 from django.shortcuts import render, redirect, get_object_or_404
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from django.db.models import Max
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -31,11 +32,10 @@ from .check_in import (
 from .lobby_return_flow import (
     LOBBY_RETURN_COUNTDOWN_SECONDS,
     broadcast_lobby_return_countdown_started,
-    broadcast_players_recalled_to_lobby,
     ensure_session_players_ready_for_game_start,
     get_lobby_return_countdown_state,
-    mark_session_game_participants_inactive,
     mark_single_participant_inactive_for_lobby_return,
+    recall_session_players,
 )
 from .spectator import build_spectator_state
 from .voting import (
@@ -1860,9 +1860,25 @@ def recall_session_participants_to_lobby(request, session_code):
     session, error = _managed_session_or_error(request, session_code)
     if error:
         return error
-    presence = mark_session_game_participants_inactive(session.code)
-    broadcast_players_recalled_to_lobby(session.code)
+    presence = recall_session_players(session.code)
     return JsonResponse({'success': True, **presence})
+
+
+@never_cache
+@require_GET
+def participant_lobby_recall_state(request, session_code):
+    session = get_object_or_404(
+        HubSession.objects.only(
+            'code', 'last_lobby_recall_at', 'lobby_return_countdown_ends_at',
+            'lobby_return_countdown_duration_seconds',
+        ),
+        code=session_code,
+    )
+    return JsonResponse({
+        'success': True,
+        'last_recalled_at': session.last_lobby_recall_at.isoformat() if session.last_lobby_recall_at else None,
+        **get_lobby_return_countdown_state(session_code, session=session),
+    })
 
 
 @require_POST

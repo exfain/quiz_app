@@ -14,6 +14,7 @@ from games_hub.active_game_guard import resolve_session_game_activation_for_room
 from games_hub.authoritative_consumer import AuthoritativeGameConsumerMixin
 from games_hub.authoritative_state import (
     QuestionPhaseDecision,
+    continue_sorting_round,
     current_snapshot,
     finish_question_flow,
     open_answering,
@@ -21,7 +22,10 @@ from games_hub.authoritative_state import (
     reset_question_flow,
     reveal_question_content,
 )
-from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
+from games_hub.lobby_return_flow import (
+    ensure_session_players_ready_for_game_start_for_room,
+    refresh_game_socket_presence,
+)
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime,
     deactivate_tutorial_runtime,
@@ -383,6 +387,8 @@ class SortingLadderGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketCo
                 phase_decision,
                 quiz.current_question_id,
             )
+            return
+        if phase_decision.duplicate:
             return
         if not round_state:
             await self.channel_layer.group_send(
@@ -1898,6 +1904,9 @@ class SortingLadderGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketCo
         return {
             'question_id': topic.id,
             'round_number': session.current_round,
+            'set_number': _set_number_for_game(quiz, topic.id, self._get_hub_session_code_for_room_sync()),
+            'starts_at': session.round_start_time.isoformat() if session.round_start_time else None,
+            'ends_at': session.round_end_time.isoformat() if session.round_end_time else None,
             'time_limit_seconds': session.time_limit_seconds,
             'active_element': {
                 'id': session.active_element.id,
@@ -1969,7 +1978,7 @@ class SortingLadderGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketCo
                     snapshot=snapshot,
                 )
 
-            round_state = self._start_next_round_sync(quiz_id, start_answering=False)
+            round_state = self._start_next_round_sync(quiz_id)
             if not round_state:
                 return None, QuestionPhaseDecision(
                     False,
@@ -1978,27 +1987,15 @@ class SortingLadderGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketCo
                     state_revision=snapshot.get('state_revision'),
                     snapshot=snapshot,
                 )
-            finished = finish_question_flow(
-                game_key='sorting_ladder',
+            decision = continue_sorting_round(
                 room_code=self.room_code,
                 session_code=session_code,
-                question_id=question_id,
-            )
-            decision = present_question(
-                game_key='sorting_ladder',
-                room_code=self.room_code,
-                session_code=session_code,
-                action={
-                    **action,
-                    'state_revision': finished['state_revision'],
-                    'game_id': finished.get('game_id'),
-                    'question_id': question_id,
-                    'round_id': round_state['round_number'],
-                    'set_id': set_number,
-                },
+                action={**action, 'question_id': question_id},
+                next_round_id=round_state['round_number'],
                 answer_duration_seconds=round_state['time_limit_seconds'],
+                at=parse_datetime(round_state['starts_at'] or ''),
             )
-            if not decision.accepted:
+            if not decision.accepted or decision.duplicate:
                 transaction.set_rollback(True)
                 return None, decision
             return round_state, decision
@@ -2426,8 +2423,8 @@ class SortingLadderGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketCo
         participant = SortingLadderParticipant.objects.filter(quiz__room_code=self.room_code, name=name, hub_session_code=hub_session_code or None).first()
         if not participant:
             return None
-        participant.is_active = True
-        participant.save(update_fields=['is_active', 'last_activity'])
+        if not refresh_game_socket_presence(participant):
+            return None
         return {'id': participant.pk, 'name': participant.name, 'total_score': participant.total_score,
                 'rounds_survived': participant.rounds_survived, 'is_eliminated': participant.is_eliminated}
 

@@ -14,6 +14,7 @@ from games_hub.authoritative_state import (
     present_question,
     reset_question_flow,
 )
+from games_hub.game_intro import get_game_step
 from games_hub.models import GameRuntimeState
 from games_hub.unit_tutorial_runtime import (
     finish_current_unit_tutorial,
@@ -730,12 +731,18 @@ def build_game_state(quiz, hub_session_code=None, participant_name=None):
             'scorebox': scorebox,
         },
     }
+    if not is_participant_view:
+        state['game_started_at'] = quiz.started_at.isoformat() if quiz.started_at else None
     state = attach_snapshot_metadata(
         state,
         game_key='wer_weiss_mehr',
         room_code=quiz.room_code,
         session_code=hub_session_code,
     )
+    if hub_session_code:
+        step = get_game_step(hub_session_code, 'wer_weiss_mehr', quiz.room_code)
+        if step:
+            state['intro'] = step['intro']
     # A completed presentation no longer has an answering context. Keep the
     # persisted set identity available for the separate return-to-selection action.
     state['current_question_id'] = str(question.pk) if question else None
@@ -853,6 +860,12 @@ def _serialize_available_questions(quiz, session, hub_session_code=None):
         )
         for question in get_ordered_scored_questions(quiz, hub_session_code)
     )
+    played_ids = {
+        entry['question_id'] for entry in session.question_rounds
+        if (entry.get('hub_session_code') or None) == (hub_session_code or None)
+    } if session else set()
+    for question in questions:
+        question['is_played'] = question['id'] in played_ids
     return questions
 
 

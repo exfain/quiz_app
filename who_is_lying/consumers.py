@@ -26,7 +26,10 @@ from games_hub.authoritative_state import (
     present_question,
     reset_question_flow,
 )
-from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
+from games_hub.lobby_return_flow import (
+    ensure_session_players_ready_for_game_start_for_room,
+    refresh_game_socket_presence,
+)
 from games_hub.models import GameRuntimeState, HubGameStep
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime,
@@ -632,7 +635,8 @@ class WhoConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
         
         if participant:
             self.who_participant_id = participant['id']
-            await self.mark_participant_active(participant['id'])
+            if not await self.mark_participant_active(participant['id']):
+                return
             logger.info(
                 'Who participant game presence activated',
                 extra={
@@ -909,7 +913,7 @@ class WhoConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
             expected_revision = int(action.get('state_revision'))
         except (TypeError, ValueError):
             expected_revision = -1
-        if expected_revision != runtime.state_revision:
+        if not runtime.context_revision <= expected_revision <= runtime.state_revision:
             return {
                 'accepted': False,
                 'code': 'stale_action',
@@ -1713,13 +1717,8 @@ class WhoConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def mark_participant_active(self, participant_id):
-        try:
-            participant = WhoParticipant.objects.get(id=participant_id)
-            participant.is_active = True
-            participant.last_activity = timezone.now()
-            participant.save()
-        except WhoParticipant.DoesNotExist:
-            pass
+        participant = WhoParticipant.objects.filter(pk=participant_id).first()
+        return bool(participant and refresh_game_socket_presence(participant))
 
     @database_sync_to_async
     def get_final_scores(self):

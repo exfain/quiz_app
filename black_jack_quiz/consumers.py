@@ -24,7 +24,10 @@ from games_hub.authoritative_state import (
     present_question,
     reset_question_flow,
 )
-from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
+from games_hub.lobby_return_flow import (
+    ensure_session_players_ready_for_game_start_for_room,
+    refresh_game_socket_presence,
+)
 from games_hub.models import GameRuntimeState, HubGameStep
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime,
@@ -416,7 +419,8 @@ class BlackJackConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
             raise ValueError('Teilnahme nicht bestaetigt.')
         self._authoritative_participant = participant.name
         self._authoritative_session = participant.hub_session_code or ''
-        await self.mark_participant_active(participant.pk)
+        if not await self.mark_participant_active(participant.pk):
+            return
         await self.send_state(data)
         tutorial = await self.get_tutorial_payload(participant.quiz_id, participant.hub_session_code, participant.name)
         if tutorial:
@@ -867,13 +871,8 @@ class BlackJackConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def mark_participant_active(self, participant_id):
-        try:
-            participant = BlackJackParticipant.objects.get(id=participant_id)
-            participant.is_active = True
-            participant.last_activity = timezone.now()
-            participant.save()
-        except BlackJackParticipant.DoesNotExist:
-            pass
+        participant = BlackJackParticipant.objects.filter(pk=participant_id).first()
+        return bool(participant and refresh_game_socket_presence(participant))
 
     @database_sync_to_async
     def get_final_scores(self):

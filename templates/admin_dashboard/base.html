@@ -150,6 +150,7 @@
 
     <!-- Bootstrap 5 JS -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    {% include 'includes/_host_question_intro_gate.html' %}
     <script src="{% static 'js/host-question-selection.js' %}"></script>
 
     <!-- Custom Admin JS -->
@@ -337,8 +338,7 @@
                 }
 
                 return sendButtons.some((button) => {
-                    const wrapper = button.closest('.d-flex');
-                    return !wrapper || !wrapper.querySelector('.already-sent-hint');
+                    return !button.closest('[data-host-question-item]')?.hasAttribute('data-host-played');
                 });
             }
 
@@ -589,7 +589,9 @@
                     : `${missingCount} Teilnehmer sind noch nicht in der Lobby.`;
 
                 if (lobbyReturnMessage) {
-                    lobbyReturnMessage.textContent = `Noch nicht alle Teilnehmer sind in der Lobby. ${missingLabel}`;
+                    lobbyReturnMessage.textContent = missingCount
+                        ? `Noch nicht alle Teilnehmer sind in der Lobby. ${missingLabel}`
+                        : 'Spielgeräte erneut in die Lobby zurückschicken?';
                 }
 
                 if (lobbyReturnNames) {
@@ -926,10 +928,6 @@
                     const presence = await fetchLobbyPresence(sessionCode);
                     if (!presence.success) {
                         alert(presence.error || 'Der Lobby-Status konnte nicht geprüft werden.');
-                        return;
-                    }
-                    if (presence.all_in_lobby) {
-                        alert('Alle Teilnehmer sind bereits in der Lobby.');
                         return;
                     }
                     openLobbyReturnModal(presence, 'manual');
@@ -1342,6 +1340,9 @@
     <link rel="stylesheet" href="{% static 'css/host-monitor-layout.css' %}">
     <script src="{% static 'js/host-response-list.js' %}"></script>
     <script src="{% static 'js/host-monitor-layout.js' %}"></script>
+    {% if host_played_question_ids %}
+        {{ host_played_question_ids|json_script:"hostPlayedQuestionIds" }}
+    {% endif %}
     <script src="{% static 'js/host-question-list.js' %}"></script>
     {% block extra_js %}{% endblock %}
 

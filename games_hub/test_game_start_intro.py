@@ -2,6 +2,7 @@ from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlencode
+from uuid import uuid4
 import time
 import unittest
 
@@ -9,9 +10,11 @@ from django.template.loader import render_to_string
 from django.test import TestCase
 from django.utils import timezone
 
+from games_hub.authoritative_state import current_snapshot, present_question, reset_question_flow
 from games_hub.game_intro import (
     GAME_INTRO_DURATION_MS,
     GAME_INTRO_TITLES,
+    question_start_allowed_at,
     serialize_game_intro,
     start_game_intro,
 )
@@ -45,6 +48,30 @@ def read_text(relative_path: str) -> str:
 class SessionGameIntroPersistenceTests(TestCase):
     def setUp(self):
         self.session = HubSession.objects.create(code="INTRO", name="Intro")
+
+    def test_question_presentation_waits_through_vhs_transition_and_buffer(self):
+        step = HubGameStep.objects.create(
+            session=self.session, game_key='quiz', room_code='QUIZ1', order=0,
+        )
+        intro = start_game_intro(self.session.code, step.game_key, step.room_code)['intro']
+        step.refresh_from_db()
+        deadline = step.intro_ends_at + timedelta(milliseconds=3800)
+        self.assertEqual(question_start_allowed_at(step), deadline)
+        self.assertEqual(intro['question_start_allowed_at'], deadline.isoformat())
+        scope = dict(game_key=step.game_key, room_code=step.room_code, session_code=self.session.code)
+        reset_question_flow(**scope, mode='manual_three_phase')
+        snapshot = current_snapshot(**scope)
+        action = {'question_id': 1, 'client_action_id': str(uuid4()),
+                  'game_id': snapshot['game_id'], 'state_revision': snapshot['state_revision']}
+
+        for now in (step.intro_started_at, step.intro_ends_at, deadline - timedelta(microseconds=1)):
+            with self.subTest(at=now):
+                result = present_question(**scope, action=action, at=now)
+                self.assertFalse(result.accepted)
+                self.assertEqual(result.code, 'intro_not_finished')
+                self.assertEqual(current_snapshot(**scope)['state_revision'], snapshot['state_revision'])
+                self.assertIsNone(current_snapshot(**scope)['current_question_id'])
+        self.assertTrue(present_question(**scope, action=action, at=deadline).accepted)
 
     def test_intro_window_is_absolute_persistent_and_idempotent(self):
         step = HubGameStep.objects.create(

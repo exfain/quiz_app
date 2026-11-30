@@ -5,6 +5,7 @@ from django.db import connection, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from games_hub.authoritative_state import _retry_sqlite_locked
+from games_hub.game_intro import intro_blocks_question_start
 from games_hub.models import HubParticipant
 from where_is_this.geo import web_mercator_lat_lng_to_norm, validate_map_location
 from black_jack_quiz.runtime import strict_integer
@@ -122,7 +123,7 @@ def start_round(*, instance_id, unit_id, actor, client_action_id, question_index
         state = _state(context)
         if state.phase != Phase.PREPARED or state.question_index != question_index: return _reject("invalid_phase")
         now = timezone.now()
-        if context.instance.hub_game_step.intro_ends_at and now < context.instance.hub_game_step.intro_ends_at: return _reject("intro_not_finished")
+        if intro_blocks_question_start(context.instance.hub_game_step, at=now): return _reject("intro_not_finished")
         if state.started_at is None:
             context.unit.status, context.unit.started_at = "active", now
             context.unit.full_clean(); context.unit.save(update_fields=["status", "started_at", "updated_at"])
@@ -244,9 +245,12 @@ def get_state(*, instance_id, unit_id, actor=None):
                 data["own_answer"] = rows.get(own)
                 draft = DuelSubmission.objects.filter(unit=unit, participant_id=own, submission_kind="answer", input_key=scope(instance.game_key, state.question_index), status="draft").order_by("-created_at", "-pk").first()
                 data["draft"] = normalize(instance.game_key, draft.payload) if draft and own not in rows else None
-            if phase != Phase.PREPARED or (actor and actor.actor_type == ReceiptActorType.HOST):
+            host = actor is not None and actor.actor_type == ReceiptActorType.HOST
+            if phase != Phase.PREPARED or host:
                 data["question"] = q["text"]
                 if instance.game_key == "where": data.update(map_type=q["map_type"], hint=q["hint"], has_image=state.image is not None)
+            if host:
+                data["host_solution"] = q["target"]
             answer_reveal = phase in {Phase.SHOW_ANSWERS, Phase.SHOW_SOLUTION, Phase.QUESTION_RESULT, Phase.NEEDS_RESOLUTION, Phase.SHOW_RESULT, Phase.COMPLETED}
             solution_reveal = answer_reveal and phase != Phase.SHOW_ANSWERS
             if answer_reveal: data["answers"] = {"a": rows.get(instance.participant_a_id), "b": rows.get(instance.participant_b_id)}

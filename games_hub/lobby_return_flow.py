@@ -6,6 +6,8 @@ from datetime import timedelta
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.db import transaction
+from django.db.models import Exists, Q
 from django.utils import timezone
 
 from .models import HubGameStep, HubSession
@@ -29,20 +31,9 @@ def start_lobby_return_countdown(session_code: str, duration_seconds: int = LOBB
     }
 
 
-def clear_lobby_return_countdown(session_code: str):
-    HubSession.objects.filter(code=session_code).update(
-        lobby_return_countdown_ends_at=None,
-        lobby_return_countdown_duration_seconds=None,
-    )
-
-
-def get_lobby_return_countdown_state(session_code: str) -> dict:
-    session = (
-        HubSession.objects
-        .only('lobby_return_countdown_ends_at', 'lobby_return_countdown_duration_seconds')
-        .filter(code=session_code)
-        .first()
-    )
+def get_lobby_return_countdown_state(session_code: str, *, session=None) -> dict:
+    if session is None:
+        session = HubSession.objects.filter(code=session_code).first()
     if not session or not session.lobby_return_countdown_ends_at:
         return {
             'active': False,
@@ -61,7 +52,6 @@ def get_lobby_return_countdown_state(session_code: str) -> dict:
     now = timezone.now()
     remaining_seconds = max(0, math.ceil((ends_at - now).total_seconds()))
     if remaining_seconds <= 0:
-        clear_lobby_return_countdown(session_code)
         return {
             'active': False,
             'session_code': session_code,
@@ -111,6 +101,20 @@ def get_game_participant_model_map():
         'host_points': HostPointsParticipant,
         'wann_war_das': WannWarDasParticipant,
     }
+
+
+def refresh_game_socket_presence(participant, *, activity_field='last_activity'):
+    """Allow a socket to renew presence without undoing a committed Hub recall."""
+    rows = type(participant).objects.filter(pk=participant.pk)
+    if participant.hub_session_code:
+        recalls = HubSession.objects.filter(
+            code=participant.hub_session_code, last_lobby_recall_at__isnull=False,
+        )
+        rows = rows.filter(Q(is_active=True) | ~Exists(recalls))
+    if not rows.update(is_active=True, **{activity_field: timezone.now()}):
+        return False
+    participant.is_active = True
+    return True
 
 
 def get_relevant_step_for_room(game_key: str, room_code: str) -> HubGameStep | None:
@@ -288,18 +292,31 @@ def mark_single_participant_inactive_for_lobby_return(
     }
 
 
-def broadcast_players_recalled_to_lobby(session_code: str):
+def recall_session_players(session_code: str) -> dict:
+    with transaction.atomic():
+        session = HubSession.objects.select_for_update().get(code=session_code)
+        recalled_at = timezone.now()
+        HubSession.objects.filter(pk=session.pk).update(
+            last_lobby_recall_at=recalled_at,
+            lobby_return_countdown_ends_at=None,
+            lobby_return_countdown_duration_seconds=None,
+        )
+        presence = mark_session_game_participants_inactive(session_code)
+        transaction.on_commit(lambda: broadcast_players_recalled_to_lobby(session_code, recalled_at), robust=True)
+    return presence
+
+
+def broadcast_players_recalled_to_lobby(session_code: str, recalled_at):
     channel_layer = get_channel_layer()
     if not channel_layer:
         return
-
-    clear_lobby_return_countdown(session_code)
 
     async_to_sync(channel_layer.group_send)(
         f'hub_{session_code}',
         {
             'type': 'players_recalled_to_lobby',
             'session_code': session_code,
+            'last_recalled_at': recalled_at.isoformat(),
         },
     )
 

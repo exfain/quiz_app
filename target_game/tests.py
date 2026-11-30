@@ -53,7 +53,7 @@ class Fixture(TransactionTestCase):
             joined=client.post(reverse('target_game:join'),{'room_code':self.game.room_code,
                 'hub_session':self.hub.code,'participant_name':party.nickname},content_type='application/json')
             self.assertEqual(joined.status_code,200)
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timezone.timedelta(seconds=1))
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timezone.timedelta(seconds=5))
         return response
 
     def url(self,role='host'):
@@ -83,6 +83,16 @@ class Fixture(TransactionTestCase):
 
 
 class ServiceTests(Fixture):
+    def test_task_cannot_be_sent_during_intro_buffer(self):
+        self.start()
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now())
+        early = self.post('prepare', task_id=self.task.pk, previous_round_id=None)
+        self.assertEqual(early.status_code, 409)
+        self.assertIn('Spielintro', early.json()['action']['error'])
+        self.assertFalse(self.run.rounds.exists())
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timezone.timedelta(seconds=5))
+        self.assertEqual(self.post('prepare', task_id=self.task.pk, previous_round_id=None).status_code, 200)
+
     def test_database_constraints_protect_clock_and_action_identity(self):
         current=self.prepare((1,1,1))
         for changes in ({'deadline':None},{'deadline':current.started_at},{'phase':'unknown'}):
@@ -216,13 +226,18 @@ class ServiceTests(Fixture):
     def test_material_is_frozen_and_next_round_is_independent(self):
         current=self.prepare((1,1,1));self.task.question_text='Geändert';self.task.solutions=[{'text':'Andere Lösung','aliases':[]}];self.task.save()
         self.assertEqual(self.post('answer',0,text='Munich').status_code,200)
-        self.assertEqual(Answer.objects.get().matched_index,0)
+        answer = Answer.objects.get()
+        self.assertEqual(answer.matched_index,0)
+        self.assertEqual(self.post('correct',answer_id=answer.pk,solution_index=1).status_code,200)
         with patch('django.utils.timezone.now',return_value=current.deadline):self.post('publish')
         self.post('prepare',task_id=self.task.pk,previous_round_id=current.pk)
         new=self.run.rounds.order_by('-number').first()
         self.assertNotEqual(new.pk,current.pk);self.assertEqual(new.material['question'],'Geändert')
         self.assertFalse(new.teams.filter(target__isnull=False).exists());self.assertIsNone(new.deadline)
         self.assertEqual(Answer.objects.filter(team__round=new).count(),0)
+        self.assertTrue(all(not team['answers'] for team in self.client.get(self.url()).json()['round']['teams']))
+        answer.refresh_from_db()
+        self.assertIsNotNone(answer.corrected_at)
         self.assertEqual(self.post('answer',0,round_id=current.pk,text='Berlin').status_code,409)
         self.assertEqual(self.post('finish',round_id=current.pk).status_code,409)
 

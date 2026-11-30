@@ -66,6 +66,10 @@
         if (!groups.size) text(container, 'p', 'Noch keine Teilnehmerantworten.', 'no-responses');
     }
     const names = () => [...document.querySelectorAll('.participant-item .participant-name')].map(n => n.textContent.trim());
+    function matchesRound(response, questionId, roundNumber) {
+        return !!questionId && Number(response?.question_id) === Number(questionId)
+            && response?.round_number != null && Number(response.round_number) === Number(roundNumber);
+    }
     const number = value => Number(value).toLocaleString('de-DE', {maximumFractionDigits: 2});
     function button(className, answerId, fieldKey) {
         const node = document.createElement('button');
@@ -111,5 +115,5 @@
         });
         render(container, rows, names());
     }
-    window.HostResponseList = {render, answers, names, status, text, number};
+    window.HostResponseList = {render, answers, names, matchesRound, status, text, number};
 })();

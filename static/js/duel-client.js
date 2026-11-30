@@ -15,6 +15,7 @@ window.createDuelClient = function (root, render, messages) {
     if (data.instance_id !== root.dataset.instance || data.state_revision < revision ||
         (data.state_revision === revision && requestSerial < appliedSerial)) return;
     revision = data.state_revision; appliedSerial = Math.max(appliedSerial, requestSerial); state = data;
+    window.HostQuestionIntro?.update(data.intro);
     render(data, busy);
     window.DuelMatchStatus?.render(data);
     window.sessionGameStartIntro?.handleState({intro: data.intro});

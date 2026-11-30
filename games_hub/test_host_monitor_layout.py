@@ -11,6 +11,7 @@ from django.db import transaction
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from .models import HubSession, HubGameStep, HubParticipant
 from .playwright_e2e import desktop_host_phase_widths
@@ -61,6 +62,25 @@ class HostLobbyLinkContractTests(SimpleTestCase):
 
 
 class HostHeaderIntroScopeTests(TestCase):
+    def test_played_history_is_scoped_when_a_room_is_reused(self):
+        from admin_dashboard.views import _host_played_question_ids
+        from QuizGame.models import Quiz
+
+        user = User.objects.create_user('history-owner')
+        now = timezone.now()
+        game = Quiz.objects.create(creator=user, title='Quick Quiz', status='active',
+            started_at=now - timedelta(hours=1))
+        older = HubSession.objects.create(code='OLDQUIZ', creator=user, started_at=now - timedelta(hours=2))
+        newer = HubSession.objects.create(code='NEWQUIZ', creator=user, started_at=now)
+        for hub in (older, newer):
+            HubGameStep.objects.create(session=hub, game_key='quiz', room_code=game.room_code, order=0)
+        history = [None, 1, 1, 2]
+        self.assertEqual(_host_played_question_ids('quiz', game, older.code, history), [1, 2])
+        self.assertEqual(_host_played_question_ids('quiz', game, newer.code, history), [])
+        game.started_at = now + timedelta(minutes=1)
+        self.assertEqual(_host_played_question_ids('quiz', game, older.code, [3]), [])
+        self.assertEqual(_host_played_question_ids('quiz', game, newer.code, [3]), [3])
+
     def test_reused_inactive_game_in_another_session_still_gets_a_new_intro(self):
         from unittest.mock import patch
         from where_is_this.models import WhereQuiz
@@ -445,7 +465,7 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
             ):
                 questions.append(QuizQuestion.objects.create(created_by=self.user, time_limit=63, **values))
             game.selected_questions.set(questions)
-            QuizSession.objects.create(quiz=game)
+            QuizSession.objects.create(quiz=game, current_question_number=1, question_rounds=[questions[0].pk])
             HubGameStep.objects.create(session=self.hub, order=15, game_key='quiz', room_code=game.room_code)
             return game, questions
         game, questions = self.db(setup_quiz)
@@ -456,6 +476,12 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
         self.assert_common_header(page)
         page.locator('.navbar-top').screenshot(path=str(self.output / 'quiz-header-active.png'))
         self.assertEqual(page.locator('#availableQuestions .host-list-entry').count(), 3)
+        played = page.locator('#availableQuestions [data-host-played]')
+        self.assertEqual(played.locator('.host-list-played-label').inner_text(), 'Bereits gespielt')
+        self.assertEqual(played.get_attribute('data-question-id'), str(questions[0].pk))
+        upcoming = page.locator(f'#availableQuestions .host-list-entry[data-question-id="{questions[1].pk}"]')
+        self.assertNotEqual(played.evaluate('e => getComputedStyle(e).backgroundColor'),
+                            upcoming.evaluate('e => getComputedStyle(e).backgroundColor'))
         for question in questions:
             entry = page.locator(f'#availableQuestions .host-list-entry[data-question-id="{question.pk}"]')
             self.assertTrue(entry.locator('.host-list-question').is_visible())
@@ -470,12 +496,50 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
             self.assertFalse(page.evaluate('document.documentElement.scrollWidth > innerWidth + 1'))
         page.set_viewport_size({'width': 1440, 'height': 1000})
         page.screenshot(path=str(self.output / 'quiz-overview.png'), full_page=True)
+        page.locator('.quiz-question-list-card').screenshot(path=str(self.output / 'quiz-gespielte-fragen.png'))
         page.locator(f'#availableQuestions [data-question-id="{questions[2].pk}"] .send-question-btn').click()
         page.wait_for_selector('#questionDetailScreen:not(.d-none)')
         self.assertEqual(page.locator('.host-monitor-current').get_by_role('heading', name=QUESTION_HEADINGS).count(), 1)
         self.assertIn('Welche Stadt liegt an der Seine?', page.inner_text('#questionDetailScreen'))
         self.assertTrue(page.locator('#sendPreparedQuestionBtn').is_visible())
+        self.assertFalse(page.evaluate('id => HostQuestionList.isPlayed(id)', questions[2].pk))
         self.assertFalse(self.errors)
+
+    def test_all_question_monitors_restore_played_marks_from_server_history(self):
+        def save_history(key, game, question, session):
+            if key == 'assign':
+                now = timezone.now()
+                game.set_runtimes.create(question=question, hub_session_code=self.hub.code, set_number=1,
+                    effective_time_limit=30, round_started_at=now, round_ends_at=now + timedelta(seconds=30))
+            elif key == 'blackjack':
+                session.asked_question_ids = [question.pk]
+                session.save(update_fields=['asked_question_ids'])
+            elif key in {'where', 'wann_war_das', 'wer_weiss_mehr'}:
+                row = {'question_id': question.pk, 'revealed': True, 'max_points': 1, 'set_number': 1,
+                       'hub_session_code': self.hub.code}
+                owner = session or game
+                owner.question_rounds = [row]
+                owner.save(update_fields=['question_rounds'])
+            else:
+                session.question_rounds = [question.pk]
+                session.save(update_fields=['question_rounds'])
+
+        for key, (game, question, session) in self.materials.items():
+            if question is None:
+                continue
+            with self.subTest(game=key):
+                self.db(lambda: save_history(key, game, question, session))
+                path = reverse('admin_dashboard:' + key + '_monitor', args=[game.room_code])
+                page = self.page(path + '?hub_session=' + self.hub.code, host=True)
+                try:
+                    self.settle(page)
+                    row = page.locator(f'[data-host-played][data-question-id="{question.pk}"]').first
+                    badge = row.locator('.host-list-played-label')
+                    badge.wait_for(state='attached')
+                    self.assertEqual(badge.text_content(), 'Bereits gespielt')
+                finally:
+                    page.context.close()
+        self.assertFalse(self.errors, self.errors)
 
     def test_estimation_list_aligns_answer_time_and_selection_without_changing_prepare(self):
         game, question, _session = self.materials['estimation']
@@ -562,6 +626,87 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
         page.locator('#endQuestionBtn').click()
         clock.wait_for(state='hidden')
         self.assertFalse(self.errors)
+
+    def test_prepared_question_keeps_overview_time_through_reload_and_answering(self):
+        from QuizGame.models import Quiz, QuizQuestion
+        from .authoritative_state import current_snapshot, reset_question_flow
+        from .models import GameRuntimeState
+
+        def setup_games():
+            quiz = Quiz.objects.create(creator=self.user, title='Quick Quiz', status='active',
+                started_at=timezone.now())
+            question = QuizQuestion.objects.create(created_by=self.user, question_text='Welche Stadt?',
+                question_type='short_answer', correct_answer='Berlin', time_limit=63)
+            quiz.selected_questions.add(question)
+            HubGameStep.objects.create(session=self.hub, order=15, game_key='quiz', room_code=quiz.room_code)
+            games = {'quiz': (quiz, question), 'estimation': self.materials['estimation'][:2]}
+            for key, (game, _) in games.items():
+                reset_question_flow(game_key=key, room_code=game.room_code, session_code=self.hub.code,
+                    mode=GameRuntimeState.QUESTION_FLOW_MANUAL_THREE_PHASE)
+            return games
+
+        for key, (game, question) in self.db(setup_games).items():
+            with self.subTest(game=key):
+                page = self.page(reverse('admin_dashboard:' + key + '_monitor', args=[game.room_code])
+                    + '?hub_session=' + self.hub.code, host=True, viewport={'width': 1440, 'height': 1000})
+                page.wait_for_function('window.adminGameMonitor?.websocket?.readyState === WebSocket.OPEN')
+                entry = page.locator(f'#availableQuestions [data-question-id="{question.pk}"]')
+                original = entry.locator('.question-time-input').input_value()
+                self.assertNotEqual(original, '47')
+                entry.locator('.question-time-input').fill('47')
+                entry.locator('.send-question-btn').click()
+                page.wait_for_selector('#preparedQuestion')
+                page.reload(wait_until='domcontentloaded')
+                self.assertEqual(page.locator('#preparedQuestionTime').input_value(), '47')
+                page.screenshot(path=str(self.output / (key + '-vorbereitet-47-sekunden.png')), animations='disabled')
+                page.wait_for_function('window.adminGameMonitor?.websocket?.readyState === WebSocket.OPEN')
+                page.locator('#sendPreparedQuestionBtn').click()
+                page.locator('#openAnsweringBtn').click()
+                page.wait_for_selector('.host-question-phase [role="timer"]')
+                state = self.db(lambda: current_snapshot(key, game.room_code, self.hub.code))
+                self.assertEqual(state['answer_duration_seconds'], 47)
+                self.assertEqual(state['question_phase'], 'answering_open')
+                self.assertEqual((parse_datetime(state['answering_deadline_at'])
+                    - parse_datetime(state['answering_started_at'])).total_seconds(), 47)
+                page.close()
+        self.assertFalse(self.errors, self.errors)
+
+    def test_local_question_selection_uses_edited_time_in_the_server_round(self):
+        from .authoritative_state import current_snapshot, reset_question_flow
+        from .models import GameRuntimeState
+
+        for key in ('assign', 'blackjack', 'clue_rush', 'sorting_ladder', 'who', 'who_that'):
+            with self.subTest(game=key):
+                game, question, _ = self.materials[key]
+
+                def setup():
+                    if key == 'blackjack':
+                        game.question_order = [[question.pk]]
+                        game.save(update_fields=['question_order'])
+                    reset_question_flow(game_key=key, room_code=game.room_code, session_code=self.hub.code,
+                        mode=GameRuntimeState.QUESTION_FLOW_MANUAL_THREE_PHASE)
+
+                self.db(setup)
+                page = self.page(reverse('admin_dashboard:' + key + '_monitor', args=[game.room_code])
+                    + '?hub_session=' + self.hub.code, host=True)
+                entry = page.locator(f'#availableQuestions [data-question-id="{question.pk}"]')
+                duration = entry.locator('.question-time-input')
+                button = entry.locator('[data-host-question-select]')
+                self.assertNotEqual(duration.input_value(), '47')
+                duration.fill('47')
+                button.click()
+                self.assertEqual(duration.input_value(), '47')
+                button.click()
+                page.wait_for_selector('[data-host-layout-screen="question"]')
+
+                snapshot = self.db(lambda: current_snapshot(key, game.room_code, self.hub.code))
+                self.assertEqual(snapshot['current_question_id'], str(question.pk))
+                expected = 47 * len(question.people) if key == 'who' else 47
+                self.assertEqual(snapshot['answer_duration_seconds'], expected)
+                if key == 'who':
+                    self.assertEqual(page.locator('#timePerPersonInput').input_value(), '47')
+                page.close()
+        self.assertFalse(self.errors, self.errors)
 
     def test_clue_rush_timer_runs_through_the_last_clue_and_survives_reload(self):
         from clue_rush.models import Clue
@@ -891,6 +1036,7 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
         page.screenshot(path=str(self.output / 'where-no-maps-overview.png'), full_page=True)
         page.click(f'[data-host-list-action="sendQuestionBtn"][data-question-id="{chosen}"]')
         page.wait_for_selector('[data-host-screen="question"]')
+        page.wait_for_function('id => HostQuestionList.isPlayed(id)', arg=chosen)
         self.assertEqual(page.inner_text('#questionText'), 'Wo liegt Hamburg?')
         actions = [data for data in sends if data.get('type') == 'admin_send_question']
         self.assertEqual(len(actions), 1)
@@ -901,10 +1047,34 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
         page.reload(wait_until='domcontentloaded')
         self.settle(page)
         page.wait_for_selector('[data-host-screen="question"]')
+        self.assertTrue(page.evaluate('id => HostQuestionList.isPlayed(id)', chosen))
         self.assertEqual(page.inner_text('#questionText'), 'Wo liegt Hamburg?')
         self.assertTrue(page.locator('#whereMap').is_visible())
         page.wait_for_selector('#whereMap[data-loaded="true"] [data-map-region="germany"]')
         self.assertFalse(self.errors)
+
+    def test_where_question_editor_can_create_questions_with_each_map(self):
+        from where_is_this.models import WhereQuestion
+
+        page = self.page(reverse('admin_dashboard:where_management'), host=True)
+        for region in ('world_mercator', 'germany', 'europe'):
+            with self.subTest(region=region):
+                page.evaluate("""() => {
+                    const dialog = document.getElementById('editQuestionModal');
+                    dialog.classList.add('show');
+                    dialog.dispatchEvent(new Event('shown.bs.modal'));
+                }""")
+                page.locator('#mapType').select_option(region)
+                page.wait_for_selector(f'#locationMap[data-loaded="true"] [data-map-region="{region}"]')
+                page.fill('#questionText', f'Kartenprüfung {region}')
+                page.locator('#locationMap svg').click()
+                page.wait_for_function("document.getElementById('latitude').value && document.getElementById('longitude').value")
+                with page.expect_response(lambda reply: reply.url.endswith(reverse('admin_dashboard:add_where_question'))) as saved:
+                    page.click('#submitQuestionBtn')
+                self.assertEqual(saved.value.status, 200)
+                self.assertEqual(self.db(lambda: WhereQuestion.objects.get(question_text=f'Kartenprüfung {region}').map_type), region)
+                page.reload(wait_until='domcontentloaded')
+        self.assertFalse(self.errors, self.errors)
 
     def test_wann_list_uses_existing_confirmed_question_start(self):
         game, question, _session = self.materials['wann_war_das']
@@ -1050,6 +1220,22 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
                 page.close()
         self.assertFalse(self.errors)
 
+    def test_active_hosts_see_correct_pairs_order_and_clue_solution(self):
+        for key, solutions in {
+            'assign': ['Deutschland → Berlin', 'Frankreich → Paris'],
+            'sorting_ladder': ['Berlin', 'Paris', 'Rom'],
+            'clue_rush': ['Richtige Lösung: Berlin'],
+        }.items():
+            with self.subTest(game=key):
+                self.db(lambda: self.activate(key))
+                game = self.materials[key][0]
+                path = reverse(f'admin_dashboard:{key}_monitor', args=[game.room_code])
+                page = self.page(f'{path}?hub_session={self.hub.code}', host=True)
+                solution = page.locator('[data-host-question-solution]')
+                solution.wait_for()
+                actual = solution.locator('li').all_inner_texts() if key != 'clue_rush' else [solution.inner_text()]
+                self.assertEqual(actual, solutions)
+
     def test_where_question_shows_live_markers_and_keeps_roster_in_overview(self):
         def answer():
             from where_is_this.runtime import save_input
@@ -1066,6 +1252,7 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
         self.assertEqual(page.locator('#whereHostResponses [data-status=waiting]').count(), 2)
         self.assertFalse(page.locator('#whereLeaderboard').is_visible())
         self.assertTrue(page.locator('#whereMap').is_visible())
+        page.locator('#whereMap [data-marker="target"]').first.wait_for()
 
     def test_numeric_response_list_restores_all_25_answers_without_scoring_on_reload(self):
         def answers():
@@ -1117,17 +1304,22 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
         self.settle(page)
         # Exercise the native host renderer with its existing server projection.
         page.evaluate("""() => {
+            const {responseQuestionId: question_id, responseRound: round_number} = adminGameMonitor;
             adminGameMonitor.addLiveResponse({answer_id:101, participant_name:'Alpha', answer_text:'Berlin',
-                is_correct:true, points_earned:3, submitted_clue_number:2});
+                question_id, round_number, is_correct:true, points_earned:3, submitted_clue_number:2});
             adminGameMonitor.addLiveResponse({answer_id:102, participant_name:'Beta', answer_text:'Paris',
-                is_correct:false, points_earned:0, submitted_clue_number:3, can_mark_correct:true});
+                question_id, round_number, is_correct:false, points_earned:0, submitted_clue_number:3, can_mark_correct:true});
+            adminGameMonitor.applyCorrectedAnswer({response:{answer_id:103, participant_name:'Beta',
+                question_id, round_number:round_number + 1, answer_text:'Rom', is_manual_override:true}});
         }""")
         self.assertEqual(page.locator('#liveResponses [data-status=correct]').inner_text(), '✓')
         self.assertEqual(page.locator('#liveResponses [data-status=incorrect]').inner_text(), 'X')
         self.assertEqual(page.locator('#liveResponses [data-status=waiting]').inner_text(), 'W')
         self.assertIn('Hinweis 2', page.locator('#liveResponses [data-participant=Alpha]').inner_text())
+        self.assertNotIn('manuell korrigiert', page.inner_text('#liveResponses'))
         self.assertTrue(page.locator('#liveResponses .promote-correct-btn[data-answer-id="102"]').is_visible())
         self.assertEqual(page.locator('#liveResponses .response-avatar').count(), 0)
+
         self.settle(page)
         page.screenshot(path=str(self.output / 'clue-rush-responses.png'), full_page=True)
         # Values and names remain text, even when they resemble markup; zero is an answer.
@@ -1214,6 +1406,14 @@ class MultiplayerHostLayoutBrowserTests(SessionBrowserBase):
         group.locator('.correction-btn[data-response-id="501"]').click()
         self.assertEqual(page.evaluate('correctionCalls'), [[501, 3]])
         page.screenshot(path=str(self.output / 'wer-weiss-mehr-response-details.png'), full_page=True)
+        page.evaluate("""() => {
+            responseSample.responses[0].is_manual_override = true;
+            correctionDrafts.clear();
+            renderResponses(responseSample);
+        }""")
+        self.assertEqual(page.locator('#responsesBox').get_by_text('manuell korrigiert').count(), 1)
+        page.evaluate("""() => renderResponses({...responseSample, current_set_id: 2, responses: []})""")
+        self.assertEqual(page.locator('#responsesBox').get_by_text('manuell korrigiert').count(), 0)
         self.assertFalse(self.errors)
 
     def test_sorting_response_list_distinguishes_selection_commit_and_waiting(self):

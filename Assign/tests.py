@@ -2982,6 +2982,49 @@ class AssignReloadBrowserLiveFlowTests(_BrowserLiveServerTestCase):
         )
         self._assert_no_browser_errors()
 
+    def test_expired_assign_round_waits_for_host_unless_auto_next_is_enabled(self):
+        reset_question_flow(
+            game_key='assign',
+            room_code=self.first_quiz.room_code,
+            session_code=self.session.code,
+            mode=GameRuntimeState.QUESTION_FLOW_MANUAL_THREE_PHASE,
+        )
+        self.host_page.goto(self._monitor_url(self.first_quiz))
+        self.host_page.wait_for_function('window.adminGameMonitor?.sendSocketReady')
+        selector = f'.send-question-btn[data-question-id="{self.followup_question.id}"]'
+        self.host_page.click(selector)
+        self.host_page.click(selector)
+        self.host_page.click('#revealAssignContentBtn:not([disabled])', timeout=self.LONG_TIMEOUT)
+        self.host_page.wait_for_function('window.adminGameMonitor?.questionPhase === "answering_open"')
+        checkbox = self.host_page.locator('#autoNextRound')
+        self.assertFalse(checkbox.is_checked())
+
+        set_runtime = AssignSetRuntime.objects.get(
+            quiz=self.first_quiz, question=self.followup_question, hub_session_code=self.session.code,
+        )
+        game_runtime = GameRuntimeState.objects.filter(game_key='assign', room_code=self.first_quiz.room_code)
+
+        def expire_and_reload():
+            expired = timezone.now() - timezone.timedelta(seconds=1)
+            AssignSetRuntime.objects.filter(pk=set_runtime.pk).update(round_ends_at=expired)
+            game_runtime.update(ends_at=expired)
+            self.host_page.reload()
+
+        expire_and_reload()
+        self.host_page.wait_for_function('window.adminGameMonitor?.timedOutRound === 0')
+        set_runtime.refresh_from_db()
+        self.assertEqual(set_runtime.current_round_index, 0)
+        self.host_page.click('#nextRoundBtn')
+        self.host_page.wait_for_function('window.adminGameMonitor?.currentRoundIndex === 1')
+        checkbox.check()
+
+        expire_and_reload()
+        self.host_page.wait_for_function('window.adminGameMonitor?.currentRoundIndex === 2')
+        self.assertTrue(checkbox.is_checked())
+        set_runtime.refresh_from_db()
+        self.assertEqual(set_runtime.evaluated_rounds, [0, 1])
+        self._assert_no_browser_errors()
+
     def test_reload_after_completed_round_does_not_reactivate_it(self):
         self.host_page.goto(self._monitor_url(self.first_quiz))
         self.host_page.wait_for_function('() => !!window.adminGameMonitor', timeout=self.TIMEOUT)

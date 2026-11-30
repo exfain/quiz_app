@@ -18,6 +18,7 @@ from games_hub.authoritative_state import (
     reset_question_flow,
     validate_and_reserve_action,
 )
+from games_hub.game_intro import INTRO_QUESTION_LOCK_MESSAGE, standard_intro_blocks_question_start
 from games_hub.models import GameRuntimeState
 from games_hub.host_permissions import authorize_game_host
 from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
@@ -381,6 +382,11 @@ def start_game_set(request, room_code):
     context_error = _host_context_error(request, quiz, hub_session)
     if context_error:
         return context_error
+    if standard_intro_blocks_question_start('wer_weiss_mehr', room_code, hub_session):
+        return JsonResponse({
+            'success': False, 'type': 'action_rejected', 'code': 'intro_not_finished',
+            'error': INTRO_QUESTION_LOCK_MESSAGE,
+        }, status=409)
     warning = get_tutorial_start_warning('wer_weiss_mehr', quiz.room_code, hub_session)
     if warning and not data.get('force_tutorial_continue'):
         return JsonResponse({
@@ -775,13 +781,6 @@ def _broadcast_game_started(quiz, hub_session, tutorial_payload=None):
     if not hub_session:
         return
 
-    step = {
-        'index': -1,
-        'order': -1,
-        'game_key': 'wer_weiss_mehr',
-        'room_code': quiz.room_code,
-        'title': quiz.title,
-    }
     async_to_sync(channel_layer.group_send)(f'hub_{hub_session}', {
         'type': 'hub_event',
         'event': {
@@ -790,10 +789,6 @@ def _broadcast_game_started(quiz, hub_session, tutorial_payload=None):
             'room_code': quiz.room_code,
             'title': quiz.title,
         },
-    })
-    async_to_sync(channel_layer.group_send)(f'hub_{hub_session}', {
-        'type': 'navigate',
-        'step': step,
     })
 
 

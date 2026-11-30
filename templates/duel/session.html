@@ -11,5 +11,6 @@
 {% elif role == 'participant' %}
 <form id="join-form"><label>Teamname <input id="nickname" required maxlength="50" autocomplete="nickname"></label><button>Beitreten / Rejoin</button></form>
 <div id="joined" hidden><h2>Lobby</h2><p>Warte auf den Spielstart durch den Host.</p><button id="ready">Ich bin bereit</button></div>
+{% include 'includes/_participant_fullscreen.html' with fullscreen_disclosure=True %}
 {% else %}<h2>Warte auf das nächste Duell</h2>{% endif %}
 </main><script src="{% static 'js/duel-session.js' %}"></script></body></html>

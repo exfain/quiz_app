@@ -67,7 +67,7 @@ class OralFixture(TransactionTestCase):
         self.step=HubGameStep.objects.create(session=self.hub,game_key=self.key,room_code=self.game.room_code,order=0,duel_match_config=self.config)
         response=self.hub_start();self.assertEqual(response.status_code,200,response.content)
         self.instance=DuelGameInstance.objects.get(hub_game_step=self.step);self.unit=None
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=1))
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=5))
 
     def hub_start(self):
         return self.host.post(reverse('games_hub:activate_session_game',args=[self.hub.code]),data=json.dumps({'step_id':self.step.pk,'game_key':self.key,'room_code':self.game.room_code}),content_type='application/json')
@@ -102,6 +102,9 @@ class OralFixture(TransactionTestCase):
 class ClueDuelTests(OralFixture):
     def test_long_host_assessment_preserves_every_remaining_hint_and_time(self):
         state=self.start();first=state.started_at+timedelta(seconds=1)
+        self.assertEqual(self.snapshot('host')['host_solution'], state.material['solution'])
+        for role in ('participant', 'spectator'):
+            self.assertNotIn('host_solution', self.snapshot(role))
         with patch('django.utils.timezone.now',return_value=first):self.assertEqual(self.buzz().status_code,200)
         state.refresh_from_db();self.assertIsNone(state.deadline);self.assertEqual(state.elapsed_us,1_000_000)
         later=first+timedelta(hours=1)
@@ -206,7 +209,7 @@ class ClueDuelTests(OralFixture):
     def test_worker_restart_during_assessment_never_consumes_remaining_hint_time(self):
         self.question.clues.update(duration=60)
         past=timezone.now()-timedelta(seconds=600)
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=past-timedelta(seconds=1))
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=past-timedelta(seconds=5))
         with patch('django.utils.timezone.now',return_value=past):self.start()
         with patch('django.utils.timezone.now',return_value=past+timedelta(seconds=1)):self.buzz()
         with worker_environment() as (command,options):

@@ -2144,7 +2144,7 @@
                         });
                     } else if (question.question_type === 'true_false') {
                         const trueOption = this.createMultipleChoiceOption('True', 'Stimmt', { singleLabel: true });
-                        const falseOption = this.createMultipleChoiceOption('False', 'Stimmt nicht', { singleLabel: true });
+                        const falseOption = this.createMultipleChoiceOption('False', 'Stimmt Nicht', { singleLabel: true });
                         trueOption.classList.add('quick-quiz-phase-item');
                         falseOption.classList.add('quick-quiz-phase-item');
                         optionsContainer.appendChild(trueOption);
@@ -2229,7 +2229,7 @@
                             submittedAnswerDisplay = answerPayload;
                         }
                     } else if (this.currentQuestion.question_type === 'true_false') {
-                        submittedAnswerDisplay = answerPayload === 'True' ? 'Stimmt' : 'Stimmt nicht';
+                        submittedAnswerDisplay = answerPayload === 'True' ? 'Stimmt' : 'Stimmt Nicht';
                     }
 
                     return {
@@ -2933,7 +2933,7 @@
                         if (data.type === 'lobby_return_countdown_started') {
                             lobbyReturnController.startRecallCountdown(data);
                         } else if (data.type === 'players_recalled_to_lobby') {
-                            lobbyReturnController.returnToLobby({ markInactive: false });
+                            lobbyReturnController.applyRecall(data);
                         } else if (data.type === 'session_ended') {
                             console.log("[HubScript2] Session ended message received.");
                             const u = new URL(`/hub/lobby/${hubCode}/`, window.location.origin);

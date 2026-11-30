@@ -6,6 +6,7 @@
 <p id="error" role="alert"></p><p id="phase" aria-live="polite">Verbinde …</p>
 <section id="waiting" hidden>{% include 'includes/_participant_start_waiting.html' with waiting_game_title=title %}</section>
 <section id="question-card" class="question-card qa-active-answer-card" hidden><h2 id="question"></h2><p id="question-number"></p><p id="hint"></p><p id="timer" role="timer"></p>
+{% if role == 'host' and game_key == 'blackjack' %}<p id="host-solution"></p>{% endif %}
 {% if game_key == 'where' %}<img id="question-image" alt="Fragebild" hidden><div id="map" class="duel-map"></div><div class="map-controls"><button id="zoom-in" aria-label="Vergrößern">+</button><button id="zoom-out" aria-label="Verkleinern">−</button><button id="zoom-reset">Standardzoom</button></div>{% endif %}
 {% if role == 'participant' %}<form id="answer-form" hidden>{% if game_key == 'blackjack' %}<label>Deine Schätzung <input id="estimate" type="number" step="1" min="-2147483648" max="2147483647" required inputmode="numeric"></label>{% endif %}<button id="commit" type="submit">Einloggen</button></form><p id="own-status"></p>{% endif %}
 </section>

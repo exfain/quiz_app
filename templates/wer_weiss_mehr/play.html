@@ -35,7 +35,7 @@
                 <label class="form-label fw-semibold wwm-answer-label" for="answerInput">Deine Antwort für diese Runde</label>
                 <div class="wwm-answer-controls">
                     <input class="form-control form-control-lg wwm-answer-input" id="answerInput" autocomplete="off">
-                    <button class="btn btn-primary btn-lg vhs-action-button wwm-submit-button" id="submitBtn">Einloggen</button>
+                    <button type="button" class="btn btn-primary btn-lg submit-answer vhs-action-button wwm-submit-button" id="submitBtn">Einloggen</button>
                 </div>
             </div>
         </div>
@@ -203,7 +203,7 @@ function connectHubSocket() {
         if (data.type === 'lobby_return_countdown_started') {
             lobbyReturnController?.startRecallCountdown(data);
         } else if (data.type === 'players_recalled_to_lobby') {
-            lobbyReturnController?.returnToLobby({ markInactive: false });
+            lobbyReturnController?.applyRecall(data);
         } else if (data.type === 'session_ended') {
             stopTimer();
             disableAnswerControls();

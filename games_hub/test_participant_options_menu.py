@@ -738,7 +738,7 @@ class ParticipantOptionsMenuTests(unittest.TestCase):
         vhs_css = read_text("static/themes/vhs/vhs.css")
 
         self.assertIn("createMultipleChoiceOption('True', 'Stimmt', { singleLabel: true })", content)
-        self.assertIn("createMultipleChoiceOption('False', 'Stimmt nicht', { singleLabel: true })", content)
+        self.assertIn("createMultipleChoiceOption('False', 'Stimmt Nicht', { singleLabel: true })", content)
         self.assertIn("answer-option-single-label", content)
         self.assertIn("quick-quiz-answer--boolean", content)
         self.assertIn('class="question-content quick-quiz-layout"', content)
@@ -748,7 +748,7 @@ class ParticipantOptionsMenuTests(unittest.TestCase):
         self.assertIn("submitButton.classList.add('is-selected')", content)
         self.assertIn("submitButton.setAttribute('aria-pressed', 'true')", content)
         self.assertIn("this.selectedAnswer = key", content)
-        self.assertIn("submittedAnswerDisplay = answerPayload === 'True' ? 'Stimmt' : 'Stimmt nicht';", content)
+        self.assertIn("submittedAnswerDisplay = answerPayload === 'True' ? 'Stimmt' : 'Stimmt Nicht';", content)
         self.assertNotIn("createMultipleChoiceOption('True', 'True')", content)
         self.assertNotIn("createMultipleChoiceOption('False', 'False')", content)
         self.assertNotIn("Submit Answer", content)
@@ -768,7 +768,11 @@ class ParticipantOptionsMenuTests(unittest.TestCase):
 
         self.assertIn(".submit-answer,", rendered)
         self.assertIn("#logRoundBtn,", rendered)
-        self.assertIn(".wwm-card #submitBtn,", rendered)
+        self.assertNotIn(".wwm-card #submitBtn", rendered)
+        self.assertRegex(
+            read_text("templates/wer_weiss_mehr/play.html"),
+            r'<button[^>]*class="[^"]*\bsubmit-answer\b[^"]*"[^>]*id="submitBtn"',
+        )
         self.assertIn(".game-card #submitBtn", rendered)
         self.assertIn("width: auto !important", rendered)
         self.assertIn("background: var(--participant-effective-accent-color, var(--participant-accent-color, #a3a88d)) !important", rendered)
@@ -1100,6 +1104,76 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
             cls._playwright.stop()
         super().tearDownClass()
 
+    def test_participant_fullscreen_uses_browser_state(self):
+        if not self._playwright_available:
+            self.skipTest(f"Playwright/Chromium nicht verfuegbar: {self._playwright_error}")
+        from playwright.sync_api import expect
+
+        widget = render_to_string("includes/accessibility_widget.html", {"participant_options_menu": True})
+        page = self._browser.new_page()
+        try:
+            page.route("http://participant.test/**", lambda route: route.fulfill(
+                content_type="text/html; charset=utf-8", body=f"<!doctype html><body>{widget}</body>"
+            ))
+            page.goto("http://participant.test/")
+            page.get_by_role("button", name="Optionen öffnen").click()
+            enter = page.get_by_role("button", name="Vollbild", exact=True)
+            leave = page.get_by_role("button", name="Vollbild beenden", exact=True)
+            self.assertIsNone(page.evaluate("document.fullscreenElement"))
+
+            enter.click()
+            expect(leave).to_be_enabled()
+            self.assertTrue(page.evaluate("document.fullscreenElement === document.documentElement"))
+            leave.click()
+            expect(enter).to_be_enabled()
+            self.assertIsNone(page.evaluate("document.fullscreenElement"))
+
+            enter.click()
+            expect(leave).to_be_visible()
+            page.evaluate("document.exitFullscreen()")
+            expect(enter).to_be_enabled()
+            self.assertIsNone(page.evaluate("document.fullscreenElement"))
+        finally:
+            page.close()
+
+    def test_duel_participant_fullscreen_handles_unavailable_and_denied_requests(self):
+        if not self._playwright_available:
+            self.skipTest(f"Playwright/Chromium nicht verfuegbar: {self._playwright_error}")
+        from playwright.sync_api import expect
+
+        widget = render_to_string("includes/_duel_match_status.html", {"role": "participant"})
+        for role in ("host", "spectator"):
+            self.assertNotIn("participant-fullscreen", render_to_string(
+                "includes/_duel_match_status.html", {"role": role}
+            ))
+
+        scenarios = (
+            ("Object.defineProperty(document, 'fullscreenEnabled', {value: false})",
+             "Dieser Browser unterstützt hier kein Vollbild.", False),
+            ("Element.prototype.requestFullscreen = () => Promise.reject(new Error('denied'))",
+             "Der Browser konnte den Vollbildmodus nicht wechseln.", True),
+        )
+        for script, message, supported in scenarios:
+            with self.subTest(supported=supported):
+                page = self._browser.new_page()
+                try:
+                    page.add_init_script(script)
+                    page.route("http://participant.test/**", lambda route: route.fulfill(
+                        content_type="text/html; charset=utf-8", body=f"<!doctype html><body>{widget}</body>"
+                    ))
+                    page.goto("http://participant.test/")
+                    page.get_by_text("Optionen", exact=True).click()
+                    button = page.get_by_role("button", name="Vollbild", exact=True)
+                    if supported:
+                        button.click()
+                        expect(button).to_be_enabled()
+                    else:
+                        expect(button).to_be_disabled()
+                    expect(page.get_by_role("status")).to_have_text(message)
+                    self.assertIsNone(page.evaluate("document.fullscreenElement"))
+                finally:
+                    page.close()
+
     def test_score_widget_drag_position_persists_across_games_reload_and_resize(self):
         if not self._playwright_available:
             self.skipTest(f"Playwright/Chromium nicht verfuegbar: {self._playwright_error}")
@@ -1294,6 +1368,59 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
             page.close()
             context.close()
 
+    def test_vhs_score_dot_pinches_between_readable_minimum_and_original_size(self):
+        if not self._playwright_available:
+            self.skipTest(f"Playwright/Chromium nicht verfuegbar: {self._playwright_error}")
+
+        widget = render_to_string("includes/accessibility_widget.html", {"participant_options_menu": True})
+        vhs_css = read_text("static/themes/vhs/vhs.css")
+        context = self._browser.new_context(viewport={"width": 390, "height": 700}, is_mobile=True, has_touch=True)
+        try:
+            context.route("**/themes/vhs/vhs.css", lambda route: route.fulfill(content_type="text/css", body=vhs_css))
+            context.route("http://participant.test/", lambda route: route.fulfill(
+                content_type="text/html; charset=utf-8",
+                body=("<!doctype html><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                      "<body class='quiz-play-page'><div class='play-container'>"
+                      f"<div class='score-box'>Punkte</div></div>{widget}</body>"),
+            ))
+            page = context.new_page()
+            page.goto("http://participant.test/")
+            touch = context.new_cdp_session(page)
+            button = page.locator(".qa-score-widget__toggle")
+            initial_width = button.evaluate("el => el.offsetWidth")
+            initial_expanded = button.get_attribute("aria-expanded")
+
+            def pinch(start, end):
+                box = button.bounding_box()
+                center = box['x'] + box['width'] / 2
+                y = box['y'] + box['height'] / 2
+                def point(offset, identifier):
+                    return {"x": center + offset, "y": y, "id": identifier}
+
+                touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point(-start, 1)]})
+                touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point(-start, 1), point(start, 2)]})
+                touch.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [point(-end, 1), point(end, 2)]})
+                touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+            pinch(43, 6)
+            page.wait_for_function("localStorage.getItem('participant_interface_score_scale') === '0.4'")
+            self.assertAlmostEqual(button.evaluate("el => el.offsetWidth"), initial_width * .4, delta=1)
+            self.assertEqual(button.evaluate("el => getComputedStyle(el).fontSize"), "16px")
+            self.assertEqual(button.inner_text(), "P")
+            self.assertEqual(button.get_attribute("aria-expanded"), initial_expanded)
+            self.assertEqual(page.evaluate("visualViewport.scale"), 1)
+            page.reload()
+            self.assertAlmostEqual(button.evaluate("el => el.offsetWidth"), initial_width * .4, delta=1)
+
+            pinch(13, 53)
+            page.wait_for_function("localStorage.getItem('participant_interface_score_scale') === '1'")
+            self.assertEqual(button.evaluate("el => el.offsetWidth"), initial_width)
+            self.assertEqual(button.get_attribute("aria-expanded"), initial_expanded)
+            button.tap()
+            self.assertNotEqual(button.get_attribute("aria-expanded"), initial_expanded)
+        finally:
+            context.close()
+
     def test_vhs_shell_clips_striped_background_inside_outline(self):
         if not self._playwright_available:
             self.skipTest(f"Playwright/Chromium nicht verfuegbar: {self._playwright_error}")
@@ -1411,14 +1538,22 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
                             f'<!doctype html><html data-participant-theme="vhs"><body class="{page_class}">{fixture}</body></html>'
                         )
                         page.add_style_tag(content=vhs_css)
-                        gap = page.evaluate(
+                        gaps = page.evaluate(
                             """() => {
                                 const lead = document.querySelector('.vhs-question-lead').getBoundingClientRect();
-                                const body = document.querySelector('.vhs-question-body').getBoundingClientRect();
-                                return body.top - lead.bottom;
+                                const firstBodyLine = document.querySelector('.vhs-question-body').getClientRects()[0];
+                                return {
+                                    lineOffset: firstBodyLine.top - lead.top,
+                                    vertical: firstBodyLine.top - lead.bottom,
+                                    horizontal: firstBodyLine.left - lead.right,
+                                };
                             }"""
                         )
-
+                        if page_class == "estimation-play-page" and viewport["width"] == 390:
+                            self.assertAlmostEqual(gaps["lineOffset"], 0, delta=1)
+                            gap = gaps["horizontal"]
+                        else:
+                            gap = gaps["vertical"]
                         self.assertGreaterEqual(gap, 0)
                         self.assertLessEqual(gap, 14)
                     finally:
@@ -1869,6 +2004,10 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
             self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), page.evaluate("window.innerWidth"))
 
             page.set_viewport_size({"width": 390, "height": 700})
+            page.wait_for_selector(".vhs-theme-shell > .vhs-theme-timer:not([hidden])")
+            self.assertTrue(page.locator(".vhs-theme-timer").evaluate(
+                "el => el.getBoundingClientRect().bottom < innerHeight"
+            ))
             page.wait_for_timeout(100)
             mobile_open_box = page.locator(".qa-score-widget__toggle").bounding_box()
             mobile_scroll_height = page.evaluate("document.documentElement.scrollHeight")
@@ -1898,6 +2037,7 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
             self.assertEqual(mobile_scroll_height, page.evaluate("document.documentElement.scrollHeight"))
             self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
             page.set_viewport_size({"width": 1280, "height": 720})
+            page.wait_for_selector(".vhs-theme-footer > .vhs-theme-timer:not([hidden])")
 
             page.locator("#playerTimeLeft").evaluate("el => { el.textContent = '9'; }")
             page.wait_for_function("document.querySelector('.vhs-theme-time').textContent === '00:00:09'")
@@ -3470,7 +3610,21 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
             self.assertLessEqual(tablet_panel_box["y"] + tablet_panel_box["height"], 1100.5)
             self.assertLessEqual(page.evaluate("document.body.scrollWidth"), page.evaluate("window.innerWidth"))
 
-            page.set_viewport_size({"width": 390, "height": 900})
+            page.set_viewport_size({"width": 390, "height": 667})
+            page.evaluate("""() => {
+                scrollTo(0, 0);
+                document.querySelector('#questionText').textContent =
+                  'Wie viele Kilometer liegen zwischen der noerdlichsten und der suedlichsten Stadt Deutschlands?';
+            }""")
+            page.wait_for_selector(".vhs-theme-shell > .vhs-theme-timer:not([hidden])")
+            question = page.locator("#questionText")
+            page.wait_for_function("document.querySelector('#questionText .vhs-question-lead')")
+            self.assertLessEqual(question.evaluate("""el => new Set(
+                [...el.querySelectorAll('span')].flatMap(span => [...span.getClientRects()].map(rect => Math.round(rect.top)))
+            ).size"""), 4)
+            clock = page.locator(".vhs-theme-time").bounding_box()
+            self.assertLess(clock["y"] + clock["height"], question.bounding_box()["y"])
+            self.assertLess(clock["y"] + clock["height"], 667)
             page.wait_for_timeout(100)
             phone_input_box = estimate_input.bounding_box()
             phone_unit_box = unit.bounding_box()
@@ -3489,6 +3643,36 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
         finally:
             page.close()
             context.close()
+
+    def test_post_game_results_include_factor_only_for_weighted_games(self):
+        if not self._playwright_available:
+            self.skipTest(f"Playwright/Chromium nicht verfuegbar: {self._playwright_error}")
+        from playwright.sync_api import expect
+
+        page = self._browser.new_page()
+        try:
+            for game, weight in (("quiz", 1), ("estimation", 1), ("quiz", 1.5), ("estimation", 1.5)):
+                with self.subTest(game=game, weight=weight):
+                    html = render_to_string("includes/_post_game_results.html", {
+                        "post_game_session_code": "TEST", "post_game_room_code": "1234", "post_game_game_key": game,
+                    })
+                    payload = {"available": True, "weight": weight, "weight_display": f"×{weight:.2f}",
+                        "scoring_mode": "ranking" if game == "quiz" else "simple",
+                        "rows": [{"participant": "Alex", "game_points": 4, "rank": 1, "overall_points": 4 * weight}]}
+                    page.route("http://participant.test/results", lambda route: route.fulfill(
+                        content_type="text/html; charset=utf-8", body=html))
+                    page.route("**/post-game-results/**", lambda route: route.fulfill(json=payload))
+                    page.goto("http://participant.test/results")
+                    expect(page.locator("td.results-col-overall")).to_have_text(str(int(4 * weight)))
+                    self.assertEqual(page.locator(".results-col-factor").count(), 0 if weight == 1 else 3)
+                    if weight != 1:
+                        self.assertEqual(page.locator("td.results-col-factor").inner_text(), "×1.50")
+                    if game == "quiz":
+                        self.assertEqual(page.locator(".post-game-results-meta").get_by_text("Faktor", exact=False).count(),
+                            0 if weight == 1 else 1)
+                    page.unroute_all()
+        finally:
+            page.close()
 
     def test_vhs_estimation_submitted_and_reveal_panels_avoid_score_widget(self):
         if not self._playwright_available:
@@ -3674,7 +3858,7 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
                 <div class="score-box__row is-played" data-points-earned="0" data-max-points="5"><span class="score-box__badge">1</span><span class="score-box__value"><span>0/5</span></span></div>
                 <div class="score-box__row is-upcoming" data-points-earned="" data-max-points="5"><span class="score-box__badge">2</span><span class="score-box__value"><span>__/5</span></span></div>
                 <div class="score-box__row is-upcoming" data-points-earned="" data-max-points=""><span class="score-box__badge">3</span><span class="score-box__value"><span class="score-box__empty">____</span></span></div>
-                <div class="score-box__row is-played" data-points-earned="10" data-max-points="10"><span class="score-box__badge">4</span><span class="score-box__value"><span>10/10</span></span></div>
+                <div class="score-box__row is-played" data-points-earned="100" data-max-points="120"><span class="score-box__badge">4</span><span class="score-box__value"><span>100/120</span></span></div>
                 <div class="score-box__row is-played" data-points-earned="2" data-max-points="2"><span class="score-box__badge">5</span><span class="score-box__value"><span>2/2</span></span></div>
               </div>
             </aside>
@@ -3723,7 +3907,7 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
             self.assertEqual(rows.nth(0).locator(".vhs-points-fraction").inner_text(), "0/5")
             self.assertEqual(rows.nth(1).locator(".vhs-points-fraction").inner_text(), "_/5")
             self.assertEqual(rows.nth(2).locator(".vhs-points-fraction").inner_text(), "_/_")
-            self.assertEqual(rows.nth(3).locator(".vhs-points-fraction").inner_text(), "10/10")
+            self.assertEqual(rows.nth(3).locator(".vhs-points-fraction").inner_text(), "100/120")
             self.assertEqual(rows.nth(4).locator(".vhs-points-fraction").inner_text(), "2/2")
             self.assertEqual(page.locator(".vhs-points-unit").all_inner_texts(), ["P"] * 5)
             for index in range(rows.count()):
@@ -3733,12 +3917,20 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
                 self.assertEqual(unit.evaluate("el => getComputedStyle(el).color"), "rgb(216, 216, 209)")
                 self.assertLess(abs(fraction.bounding_box()["y"] - unit.bounding_box()["y"]), 0.6)
                 self.assertEqual(rows.nth(index).evaluate("el => getComputedStyle(el).whiteSpace"), "nowrap")
-            first_column_units = page.locator(".vhs-points-column").nth(0).locator(".vhs-points-unit")
-            unit_x = [first_column_units.nth(index).bounding_box()["x"] for index in range(first_column_units.count())]
-            self.assertLess(max(unit_x) - min(unit_x), 0.6)
-            first_column_fractions = page.locator(".vhs-points-column").nth(0).locator(".vhs-points-fraction")
-            fraction_x = [first_column_fractions.nth(index).bounding_box()["x"] for index in range(first_column_fractions.count())]
-            self.assertLess(max(fraction_x) - min(fraction_x), 0.6)
+            def assert_aligned(column):
+                unit_x = column.locator(".vhs-points-unit").evaluate_all(
+                    "nodes => nodes.map(node => node.getBoundingClientRect().left)"
+                )
+                number_right = column.locator(".vhs-points-fraction").evaluate_all("""nodes => nodes.map(node => {
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    return range.getBoundingClientRect().right;
+                })""")
+                self.assertLess(max(unit_x) - min(unit_x), 0.6, unit_x)
+                self.assertLess(max(number_right) - min(number_right), 0.6, number_right)
+
+            for column in page.locator(".vhs-points-column").all():
+                assert_aligned(column)
             self.assertEqual(rows.nth(0).evaluate("el => getComputedStyle(el).borderBottomStyle"), "dashed")
             self.assertEqual(page.locator(".vhs-points-column").nth(0).locator(".vhs-points-row:last-child").evaluate("el => getComputedStyle(el).borderBottomStyle"), "none")
             self.assertEqual(page.locator(".vhs-points-column").nth(1).evaluate("el => getComputedStyle(el).borderLeftStyle"), "dashed")
@@ -3757,6 +3949,7 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
             self.assertAlmostEqual(columns.nth(0).bounding_box()["x"], columns.nth(1).bounding_box()["x"], delta=0.6)
             self.assertGreater(columns.nth(1).bounding_box()["y"], columns.nth(0).bounding_box()["y"])
             self.assertEqual(columns.nth(1).evaluate("el => getComputedStyle(el).borderLeftStyle"), "none")
+            assert_aligned(page.locator(".vhs-points-list"))
             self.assertLessEqual(page.evaluate("document.body.scrollWidth"), page.evaluate("window.innerWidth"))
 
             page.locator("#participant-theme-select").evaluate(
@@ -4138,14 +4331,14 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
                     <div class="who-that-status-row score-box__row is-played" data-max-points="1" data-points-earned="1">
                       <div class="who-that-status-badge score-box__badge">1</div>
                       <div class="who-that-status-main">
-                        <span class="who-that-status-answer-text">Ada Lovelace</span>
+                        <span class="who-that-status-answer-text">Ada</span>
                         <span class="who-that-status-result score-box__value"><span class="who-that-status-mark is-correct">OK</span></span>
                       </div>
                     </div>
                     <div class="who-that-status-row score-box__row is-played" data-max-points="1" data-points-earned="0">
                       <div class="who-that-status-badge score-box__badge">2</div>
                       <div class="who-that-status-main">
-                        <span class="who-that-status-answer-text">Grace Hopper</span>
+                        <span class="who-that-status-answer-text">Rear Admiral Grace Hopper</span>
                         <span class="who-that-status-result score-box__value"><span class="who-that-status-mark is-incorrect">X</span></span>
                       </div>
                     </div>
@@ -4194,6 +4387,10 @@ class ParticipantThemeButtonBrowserTests(unittest.TestCase):
                 page.locator(".who-that-status-result .vhs-points-unit").all_inner_texts(),
                 ["P", "P", "P"],
             )
+            unit_x = page.locator(".who-that-status-result .vhs-points-unit").evaluate_all(
+                "nodes => nodes.map(node => node.getBoundingClientRect().left)"
+            )
+            self.assertLess(max(unit_x) - min(unit_x), 0.6, unit_x)
             self.assertEqual(page.locator(".who-that-status-mark").count(), 0)
             self.assertEqual(page.locator(".who-that-status-empty").count(), 0)
             self.assertEqual(

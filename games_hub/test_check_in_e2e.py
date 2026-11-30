@@ -14,7 +14,7 @@ from Estimation.models import EstimationQuiz
 from QuizGame.models import Quiz, QuizQuestion, QuizSession
 from black_jack_quiz.models import BlackJackQuiz, BlackJackSession
 from games_hub.models import HubGameStep, HubParticipant, HubSession
-from games_hub.playwright_e2e import install_browser_test_stubs, start_chromium_browser
+from games_hub.playwright_e2e import install_browser_modal_test_stub, install_browser_test_stubs, start_chromium_browser
 from who_is_that.models import (
     WhoThatParticipant,
     WhoThatQuestion,
@@ -75,6 +75,12 @@ class SessionCheckInBrowserE2ETest(_BaseLiveServerTestCase):
         self.participant_one_context = self._browser.new_context()
         self.participant_two_context = self._browser.new_context()
         install_browser_test_stubs(self.host_context)
+        if self._testMethodName in {
+            'test_recall_routes_players_to_lobby_before_next_game_starts',
+            'test_who_that_starts_for_players_and_spectator_after_recall',
+            'test_blackjack_start_guard_recalls_player_from_who_that_waiting',
+        }:
+            install_browser_modal_test_stub(self.host_context)
         install_browser_test_stubs(self.participant_one_context)
         install_browser_test_stubs(self.participant_two_context)
 
@@ -284,6 +290,13 @@ class SessionCheckInBrowserE2ETest(_BaseLiveServerTestCase):
         self.participant_one_page.reload()
         self.participant_one_page.wait_for_url(play_pattern, timeout=self.TIMEOUT)
 
+    def _confirm_lobby_recall(self):
+        button = self.host_page.locator("#lobbyReturnGuardPrimaryBtn")
+        button.click()
+        with self.host_page.expect_response(lambda response: response.url.endswith('/recall-to-lobby/')) as recall:
+            button.click()
+        self.assertEqual(recall.value.status, 200)
+
     def test_recall_routes_players_to_lobby_before_next_game_starts(self):
         estimation = EstimationQuiz.objects.create(
             creator=self.admin,
@@ -341,8 +354,7 @@ class SessionCheckInBrowserE2ETest(_BaseLiveServerTestCase):
                 " && document.querySelector('#lobbyReturnGuardNames')?.textContent.includes('Bob')",
                 timeout=self.TIMEOUT,
             )
-            self.host_page.locator("#lobbyReturnGuardPrimaryBtn").click(force=True)
-            self.host_page.locator("#lobbyReturnGuardPrimaryBtn").click(force=True)
+            self._confirm_lobby_recall()
 
             lobby_pattern = f"**/hub/lobby/{self.session.code}/**"
             self.participant_one_page.wait_for_url(lobby_pattern, timeout=self.LONG_TIMEOUT)
@@ -362,13 +374,16 @@ class SessionCheckInBrowserE2ETest(_BaseLiveServerTestCase):
             )
             self.host_page.goto(estimation_monitor_url)
             self.host_page.wait_for_selector("#startQuizBtn:not([disabled])", timeout=self.TIMEOUT)
-            self.host_page.wait_for_timeout(1000)
+            self.host_page.wait_for_function(
+                "() => window.adminGameMonitor?.websocket?.readyState === WebSocket.OPEN",
+                timeout=self.TIMEOUT,
+            )
             self.host_page.click("#startQuizBtn")
             self.host_page.wait_for_function(
                 "() => document.querySelector('#activeGameConflictMessage')?.textContent.includes('Quick Quiz')",
                 timeout=self.TIMEOUT,
             )
-            self.host_page.locator("#activeGameConflictDeactivateBtn").click(force=True)
+            self.host_page.locator("#activeGameConflictDeactivateBtn").click()
 
             estimation_pattern = f"**/estimation/play/{estimation.room_code}/**"
             self.participant_one_page.wait_for_url(estimation_pattern, timeout=self.LONG_TIMEOUT)
@@ -466,9 +481,7 @@ class SessionCheckInBrowserE2ETest(_BaseLiveServerTestCase):
                 " && document.querySelector('#lobbyReturnGuardNames')?.textContent.includes('Bob')",
                 timeout=self.TIMEOUT,
             )
-            recall_button = self.host_page.locator('#lobbyReturnGuardPrimaryBtn')
-            recall_button.click(force=True)
-            recall_button.click(force=True)
+            self._confirm_lobby_recall()
             lobby_pattern = f'**/hub/lobby/{self.session.code}/**'
             self.participant_one_page.wait_for_url(
                 lobby_pattern, timeout=self.LONG_TIMEOUT
@@ -492,7 +505,7 @@ class SessionCheckInBrowserE2ETest(_BaseLiveServerTestCase):
                 "() => document.querySelector('#activeGameConflictMessage')?.textContent.includes('Quick Quiz')",
                 timeout=self.TIMEOUT,
             )
-            self.host_page.locator('#activeGameConflictDeactivateBtn').click(force=True)
+            self.host_page.locator('#activeGameConflictDeactivateBtn').click()
 
             alice_path = reverse(
                 'who_is_that:play', args=[who_quiz.room_code, 'Alice']
@@ -654,9 +667,7 @@ class SessionCheckInBrowserE2ETest(_BaseLiveServerTestCase):
             self.assertEqual(blackjack.status, "waiting")
             self.assertIsNone(blackjack.started_at)
 
-            recall_button = self.host_page.locator("#lobbyReturnGuardPrimaryBtn")
-            recall_button.click(force=True)
-            recall_button.click(force=True)
+            self._confirm_lobby_recall()
             lobby_pattern = f"**/hub/lobby/{self.session.code}/**"
             self.participant_one_page.wait_for_url(
                 lobby_pattern, timeout=self.LONG_TIMEOUT
@@ -668,15 +679,11 @@ class SessionCheckInBrowserE2ETest(_BaseLiveServerTestCase):
                 "() => document.querySelector('#lobbyReturnGuardModal')?.getAttribute('aria-hidden') === 'true'",
                 timeout=self.TIMEOUT,
             )
-            self.host_page.evaluate(
-                "() => document.querySelector('#lobbyReturnGuardModal')"
-                ".dispatchEvent(new Event('hidden.bs.modal'))"
-            )
             self.host_page.wait_for_selector(
                 "#startQuizBtn:not([disabled])", timeout=self.TIMEOUT
             )
 
-            self.host_page.click("#startQuizBtn", force=True)
+            self.host_page.click("#startQuizBtn")
             blackjack_pattern = f"**/blackjack/play/{blackjack.room_code}/**"
             self.participant_one_page.wait_for_url(
                 blackjack_pattern, timeout=self.LONG_TIMEOUT

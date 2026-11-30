@@ -149,12 +149,12 @@
                 b[1] = Math.max(this.defaultBox[1], Math.min(this.defaultBox[1] + this.defaultBox[3] - b[3], b[1]));
             }
         }
-        update(state, {ownName = null, spectator = false, draft = null} = {}) {
+        update(state, {ownName = null, spectator = false, showHostTarget = false, draft = null} = {}) {
             const region = state.question?.map_type || 'world_mercator';
             const key = `${state.current_round_id}:${state.phase === 'reveal'}:${region}`;
             if (this.region!==region || this.loadingRegion!==region) {this.region=region;this.load();}
             if (this.key !== key) {this.key = key; this.reset();}
-            this.state = state; this.ownName = ownName; this.spectator = spectator; this.draft = draft;
+            this.state = state; this.ownName = ownName; this.spectator = spectator; this.showHostTarget = showHostTarget; this.draft = draft;
             this.enabled = !!state.can_answer && !spectator; this.draw();
         }
         marker(point, fill, label, role) {
@@ -200,12 +200,14 @@
                 if(this.artwork)this.svg.append(element('image',{href:this.artwork.url,x:copy,y:0,width:1,height:this.artwork.height,preserveAspectRatio:'none','data-map-region':this.region}));
             if(this.artwork) this.svg.append(this.artwork.borders.cloneNode(true));
             const s = this.state; if (!s) return;
+            const target = s.question?.correct_location;
             if (s.phase !== 'reveal') {
                 const point = s.own_answer || this.draft || s.pending_input;
                 if (point && !this.spectator) this.marker(point, '#2867d2', null, 'own');
+                if (this.showHostTarget && target) this.marker(target, '#d33539', 'Ziel', 'target');
                 return;
             }
-            const target = s.question?.correct_location; if (!target) return;
+            if (!target) return;
             const answers = s.answers || [], winner = s.scoring_mode === 'rank' ? answers.find(a => a.rank_position === 1) : null;
             if (s.scoring_mode === 'zones') for (const [i, z] of [...(s.zone_scoring?.zones || [])].reverse().entries()) this.ring(target, z.max_distance_km, ['#d76d30', '#429161', '#2767bb'][i % 3]);
             const own = answers.find(a => a.participant_name === this.ownName);

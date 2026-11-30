@@ -177,11 +177,10 @@ class TextMatchingGameTests(TestCase):
         response.evaluate()
         self.assertEqual(response.matched_answer_id, option.pk)
         self.assertTrue(response.is_correct)
-        # Two equally strong aliases must never be resolved by database order.
-        option.aliases = ['Einstein']
-        option.save()
-        WerWeissMehrAnswerOption.objects.create(question=question, canonical_text='Andere Person', aliases=['Einstein'])
-        response.answer_text = 'Einsteinn'
+        # Two equally strong answers must never be resolved by database order.
+        for text in ('Martha Weber', 'Marthe Weber'):
+            WerWeissMehrAnswerOption.objects.create(question=question, canonical_text=text)
+        response.answer_text = 'Marth Weber'
         response.evaluate()
         self.assertFalse(response.is_correct)
         self.assertTrue(response.needs_manual_review)

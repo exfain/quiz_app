@@ -47,6 +47,7 @@
                 <div class="card-body">
                     <div id="currentSet"></div>
                     <div id="questionList" data-host-question-selection></div>
+                    {% include "includes/_host_auto_next_round.html" %}
                 </div>
             </div>
 
@@ -96,6 +97,7 @@
 
 <script src="{% static 'js/authoritative-game-state.js' %}"></script>
 <script src="{% static 'js/host-game-runtime.js' %}"></script>
+<script src="{% static 'js/host-auto-next-round.js' %}"></script>
 <script>
 const ROOM_CODE = '{{ quiz.room_code }}';
 const HUB_SESSION = '{{ hub_session|escapejs }}';
@@ -117,6 +119,7 @@ let liveResponsePollTimer = null;
 const correctionDrafts = new Map();
 let correctionDraftContext = null;
 let openRoundAvailabilityTimer = null;
+const autoNextRound = window.bindHostAutoNextRound(HUB_SESSION);
 const hostRuntime = window.HostGameRuntime.create({
     messageBase: {hub_session_code: HUB_SESSION},
     stateRequest: {type: 'get_state'},
@@ -370,10 +373,15 @@ function startSet(questionId, timeLimitSeconds, forceTutorialContinue = false) {
             buttons.forEach(btn => btn.disabled = state?.game_status !== 'active');
         });
 }
-function endRound() {
+function roundIdentity(s) {
+    return `${s?.game_id}:${s?.current_set_id}:${s?.current_round}`;
+}
+
+function endRound({expired = false} = {}) {
     const endBtn = document.getElementById('endRoundBtn');
     if (!hostRuntime.beginAction('end-round', [endBtn])) return;
     if (endBtn) endBtn.disabled = true;
+    const endedRound = roundIdentity(state);
     fetch(END_ROUND_URL, {
         method: 'POST',
         headers: {
@@ -392,6 +400,9 @@ function endRound() {
                 throw new Error(payload.error || payload.message || 'Die Runde konnte nicht beendet werden.');
             }
             renderState(payload);
+            if (expired && autoNextRound.enabled() && roundIdentity(state) === endedRound) {
+                nextRound();
+            }
         })
         .catch(error => handleHostRequestError(error, 'Die Runde konnte nicht beendet werden.'))
         .finally(() => {
@@ -400,6 +411,7 @@ function endRound() {
         });
 }
 function nextRound() {
+    if (state?.game_status !== 'active' || state.phase !== 'review' || !state.can_start_next_round) return;
     const nextBtn = document.getElementById('nextRoundBtn');
     if (!hostRuntime.beginAction('next-round', [nextBtn])) return;
     if (nextBtn) nextBtn.disabled = true;
@@ -602,6 +614,11 @@ function renderState(nextState) {
 
 function applyState(nextState) {
     state = nextState;
+    window.HostQuestionIntro?.update(nextState.intro);
+    const showAutoNext = nextState.game_status === 'active' && nextState.question
+        && nextState.phase !== 'set_completed';
+    autoNextRound.showForSet(showAutoNext
+        ? `${nextState.game_started_at || ''}:${nextState.question.id}:${nextState.current_set_id}` : '');
     const layout = document.querySelector('[data-host-layout]');
     layout.dataset.hostRoundText = nextState.question && nextState.current_round > 0 ? `Runde ${nextState.current_round}` : '';
     layout.dataset.hostPhaseText = nextState.question_phase === 'prompt_visible' ? 'Aufgabe vorgestellt' : ({round_active: 'Antwortphase l\u00e4uft', review: 'Antwortphase beendet', set_completed: 'Set abgeschlossen'})[nextState.phase] || '';
@@ -644,14 +661,24 @@ function renderQuestionArea(s) {
         return;
     }
     if (!s.question) {
+        const gameId = s.game_id || '';
+        const sameGame = list.dataset.gameId === gameId;
+        const timeOverrides = new Map();
+        let selectedId;
+        if (sameGame) {
+            for (const input of list.querySelectorAll('.time-input')) {
+                if (input.value !== input.defaultValue) timeOverrides.set(input.dataset.questionId, input.value);
+            }
+            selectedId = list.querySelector('[data-host-question-ready-to-send="true"]')?.dataset.questionId;
+        }
+        list.dataset.gameId = gameId;
         current.innerHTML = `<div class="alert alert-secondary">Kein Set aktiv. Wähle ein Set aus der Liste.</div>`;
         list.innerHTML = (s.available_questions || []).map(q => `
-            <div class="border rounded-3 p-3 mb-2 d-flex justify-content-between align-items-center gap-3 ${q.is_tutorial_set ? 'border-warning bg-warning-subtle' : ''}" data-host-question-item data-host-question-text="${escapeHtml(q.question_text)}">
+            <div class="border rounded-3 p-3 mb-2 d-flex justify-content-between align-items-center gap-3 ${q.is_tutorial_set ? 'border-warning bg-warning-subtle' : ''}" data-host-question-item data-question-id="${q.id}" data-host-question-text="${escapeHtml(q.question_text)}">
                 <div>
                     <div class="fw-bold">
                         <span data-host-question-text-target>${escapeHtml(q.question_text)}</span>
                         ${q.is_tutorial_set ? '<span class="badge bg-warning text-dark ms-2">Tutorialset – keine Wertung</span>' : ''}
-                        ${q.is_completed ? '<span class="badge bg-success ms-2">abgeschlossen</span>' : ''}
                     </div>
                     <div class="small text-muted">
                         ${q.answer_count} Antworten${q.is_completed && !q.is_tutorial_set ? ' - Punkte in der Scorebox finalisiert' : ''}
@@ -665,10 +692,13 @@ function renderQuestionArea(s) {
                 </div>
             </div>
         `).join('') || '<div class="text-muted">Keine Sets diesem Spiel zugeordnet.</div>';
-        document.querySelectorAll('.start-set-btn').forEach(btn => btn.addEventListener('click', () => {
+        window.HostQuestionList?.setPlayed((s.available_questions || []).filter(q => q.is_played).map(q => q.id));
+        for (const btn of list.querySelectorAll('.start-set-btn')) {
             const input = document.querySelector(`.time-input[data-question-id="${btn.dataset.questionId}"]`);
-            startSet(parseInt(btn.dataset.questionId), parseInt(input.value) || 30);
-        }));
+            if (timeOverrides.has(btn.dataset.questionId)) input.value = timeOverrides.get(btn.dataset.questionId);
+            if (btn.dataset.questionId === selectedId && !btn.disabled) window.HostQuestionSelection?.selectQuestion(btn);
+            btn.addEventListener('click', () => startSet(parseInt(btn.dataset.questionId), parseInt(input.value) || 30));
+        }
         document.getElementById('skipTutorialSetBtn')?.addEventListener('click', skipTutorialSet);
         return;
     }
@@ -761,7 +791,7 @@ function renderResponseRow(row, response, s, options) {
 function renderResponses(s) {
     const responses = s.responses || [];
     const box = ensureResponseTable(document.getElementById('responsesBox'));
-    const context = `${s.question?.id || ''}:${s.current_round || 0}`;
+    const context = `${s.current_set_id || ''}:${s.question?.id || ''}:${s.current_round || 0}`;
     if (correctionDraftContext !== context) { correctionDrafts.clear(); box._responseRows = new Map(); correctionDraftContext = context; }
     const signature = JSON.stringify([context, responses, s.phase, s.target_answers, s.participants]);
     if (box._responseSignature === signature) return;
@@ -815,13 +845,13 @@ function startHostTimer(s) {
         box.textContent = '';
         return;
     }
-    const timerContext = `${s.current_set_id || ''}:${s.current_round || 0}:${s.timer.ends_at}`;
+    const timerContext = `${roundIdentity(s)}:${s.timer.ends_at}`;
     function tick() {
         const remaining = Math.ceil(hostRuntime.remainingMilliseconds(s) / 1000);
         box.textContent = `${remaining}s`;
         if (remaining <= 0 && autoEndSentForRound !== timerContext) {
             autoEndSentForRound = timerContext;
-            endRound();
+            endRound({expired: true});
         }
     }
     tick();

@@ -31,11 +31,15 @@ from games_hub.authoritative_state import (
     QuestionPhaseDecision,
     current_snapshot,
     finish_question_flow,
+    get_runtime_state,
     open_answering,
     present_question,
     reset_question_flow,
 )
-from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
+from games_hub.lobby_return_flow import (
+    ensure_session_players_ready_for_game_start_for_room,
+    refresh_game_socket_presence,
+)
 from games_hub.models import GameRuntimeState, HubGameStep, HubSession
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime,
@@ -468,15 +472,15 @@ class ClueRushGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsume
         quiz = await self.get_quiz()
         if quiz:
             hub_session = data.get('hub_session') or await self._get_hub_session_code_for_room()
-            phase_snapshot = await database_sync_to_async(current_snapshot)(
+            runtime = await database_sync_to_async(get_runtime_state)(
                 'clue_rush',
                 self.room_code,
                 hub_session,
             )
             if (
-                phase_snapshot.get('question_flow_mode')
+                runtime.question_flow_mode
                 == GameRuntimeState.QUESTION_FLOW_MANUAL_THREE_PHASE
-                and phase_snapshot.get('question_phase')
+                and runtime.question_phase
                 != GameRuntimeState.QUESTION_PHASE_ANSWERING_OPEN
             ):
                 await self.send(text_data=json.dumps({
@@ -488,9 +492,14 @@ class ClueRushGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsume
                 await self.send_action_error('stale_action')
                 return
             revision = data.get('state_revision')
-            if revision is not None and str(revision) != str(phase_snapshot['state_revision']):
-                await self.send_action_error('stale_action')
-                return
+            if revision is not None:
+                try:
+                    revision = int(str(revision))
+                except ValueError:
+                    revision = -1
+                if not runtime.context_revision <= revision <= runtime.state_revision:
+                    await self.send_action_error('stale_action')
+                    return
             # Stop automatic clue sending if running
             try:
                 if hasattr(self, 'auto_clue_task') and self.auto_clue_task and not self.auto_clue_task.done():
@@ -634,6 +643,7 @@ class ClueRushGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsume
                         'participant_id': answer.get('participant_id'),
                         'participant_name': participant_name,
                         'question_id': answer.get('question_id'),
+                        'round_number': answer.get('round_number'),
                         'answer_text': answer.get('answer_text', answer_text),
                         'is_correct': answer['is_correct'],
                         'is_manual_override': answer.get('is_manual_override', False),
@@ -687,7 +697,8 @@ class ClueRushGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsume
         participant = await self.get_participant_by_name(participant_name, hub_session)
         
         if participant:
-            await self.mark_participant_active(participant['id'])
+            if not await self.mark_participant_active(participant['id']):
+                return
 
             quiz = await self.get_quiz()
             progress_history = await self.get_participant_score_history(participant_name, hub_session)
@@ -1057,6 +1068,7 @@ class ClueRushGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsume
                     'participant_id': participant.id,
                     'participant_name': participant.name,
                     'question_id': answer.question_id,
+                    'round_number': answer.round_number,
                     'points_earned': answer.points_earned,
                     'answer_text': answer.answer_text,
                     'time_taken': answer.time_taken,
@@ -1077,6 +1089,7 @@ class ClueRushGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsume
                 'participant_id': participant.id,
                 'participant_name': participant.name,
                 'question_id': answer.question_id,
+                'round_number': answer.round_number,
                 'points_earned': answer.points_earned,
                 'answer_text': answer.answer_text,
                 'time_taken': answer.time_taken,
@@ -1873,6 +1886,7 @@ class ClueRushGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsume
                 'participant_id': participant.id,
                 'participant_name': participant.name,
                 'question_id': answer.question_id,
+                'round_number': answer.round_number,
                 'answer_text': answer.answer_text,
                 'is_correct': answer.is_correct,
                 'is_manual_override': answer.is_manually_corrected,
@@ -1891,13 +1905,8 @@ class ClueRushGameConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsume
 
     @database_sync_to_async
     def mark_participant_active(self, participant_id):
-        try:
-            participant = ClueRushParticipant.objects.get(id=participant_id)
-            participant.is_active = True
-            participant.last_activity = timezone.now()
-            participant.save()
-        except ClueRushParticipant.DoesNotExist:
-            pass
+        participant = ClueRushParticipant.objects.filter(pk=participant_id).first()
+        return bool(participant and refresh_game_socket_presence(participant))
 
     @database_sync_to_async
     def get_final_scores(self):

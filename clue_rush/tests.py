@@ -1609,6 +1609,40 @@ class ClueRushManualQuestionPhaseTests(TransactionTestCase):
         self.quiz.refresh_from_db()
         self.assertEqual(self.quiz.current_question_id, self.questions[0].id)
 
+    def test_host_can_end_question_after_display_only_revision(self):
+        question = self.questions[0]
+        presented = self.present(question)
+        opened = self.open_answering(
+            question, at=parse_datetime(presented.snapshot['question_visible_at']),
+        )
+        self.assertTrue(opened.accepted, opened.code)
+        observe_snapshot(
+            'clue_rush', self.quiz.room_code, {'type': 'clue_rush_state'}, 'HUBCLUE',
+        )
+        action = self.action_for(question)
+        display = observe_snapshot('clue_rush', self.quiz.room_code, {
+            'type': 'clue_rush_state', '_revision_state': {'participant_count': 2},
+        }, 'HUBCLUE')
+        self.assertGreater(display['state_revision'], action['state_revision'])
+        self.consumer.send = AsyncMock()
+        self.consumer._send_authoritative_snapshot = AsyncMock()
+        self.consumer.hub_mirror_event = AsyncMock()
+
+        async_to_sync(self.consumer.handle_admin_end_question)({
+            **action, 'state_revision': presented.snapshot['state_revision'], 'hub_session': 'HUBCLUE',
+        })
+
+        self.consumer.send.assert_awaited_once()
+        self.session.refresh_from_db()
+        self.assertIsNone(self.session.question_finalized_at)
+        self.consumer.send.reset_mock()
+
+        async_to_sync(self.consumer.handle_admin_end_question)({**action, 'hub_session': 'HUBCLUE'})
+
+        self.session.refresh_from_db()
+        self.assertIsNotNone(self.session.question_finalized_at)
+        self.consumer.send.assert_not_awaited()
+
     def test_duplicate_question_action_id_prepares_question_once(self):
         question = self.questions[0]
         action = self.action_for(question, action_id=uuid.uuid4())

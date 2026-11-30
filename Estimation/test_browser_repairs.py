@@ -61,6 +61,37 @@ class EstimationBrowserRepairTests(ChannelsLiveServerTestCase):
   report('browser_normal',scores=[self.alice.total_score,self.bob.total_score],rows=m.EstimationAnswer.objects.count(),alice_answer_leaked_to_bob_before_end=leaked,overview_after_end=host.locator('#questionSelection').count(),errors=self.errors)
   self.assertEqual([self.alice.total_score,self.bob.total_score],[5,3])
   self.assertFalse(self.errors)
+ def test_reload_and_other_players_answers_do_not_invalidate_current_input(self):
+  self.start(duration=90)
+  alice=self.page('alice','vhs')
+  bob=self.page('bob','vhs')
+  rejected=[]
+
+  def observe(socket):
+   def receive(payload):
+    frame=json.loads(payload)
+    if frame.get('type')=='action_rejected':
+     rejected.append(frame['code'])
+   socket.on('framereceived',receive)
+
+  for page,name in [(alice,'Alice'),(bob,'Bob')]:
+   page.on('websocket',observe)
+   page.goto(self.player_url(name))
+   page.wait_for_selector('#estimateInput:not([disabled])')
+  alice.fill('#estimateInput','109')
+  bob.reload()
+  bob.wait_for_selector('#estimateInput:not([disabled])')
+  bob.fill('#estimateInput','125')
+  bob.click('#submitAnswerBtn')
+  bob.wait_for_selector('#zoneSubmitFeedback:not(.d-none)')
+  alice.fill('#estimateInput','110')
+  alice.click('#submitAnswerBtn')
+  alice.wait_for_selector('#zoneSubmitFeedback:not(.d-none)')
+  answers=m.EstimationAnswer.objects.filter(quiz=self.quiz).order_by('participant__name')
+  self.assertEqual(list(answers.values_list('user_answer',flat=True)),[110,125])
+  self.assertEqual(rejected,[])
+  self.assertFalse(self.errors)
+
  def test_special_names(self):
   self.start(duration=90);facts=[]
   for name,theme in [('Team <West','standard'),('Trailing '+chr(92),'vhs')]:
@@ -84,7 +115,9 @@ class EstimationBrowserRepairTests(ChannelsLiveServerTestCase):
   self.assertFalse(self.errors)
 
  def test_score_modal(self):
-  self.start(duration=90);host=self.page('modal-host',host=True);host.goto(self.monitor_url());host.locator('.edit-score-btn').first.click();host.wait_for_timeout(400)
+  host=self.page('modal-host',host=True);host.goto(self.monitor_url())
+  host.locator('[data-host-layout-screen="overview"] .edit-score-btn').first.click()
+  host.wait_for_selector('#editScoreModal.show')
   data=host.evaluate("""() => {const m=document.getElementById('editScoreModal'), i=document.getElementById('editScoreInput'), r=i.getBoundingClientRect(), hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {visible:m.classList.contains('show'),in_main:!!m.closest('main'),clickable:m.contains(hit),top:hit?.className,bootstrap:window.bootstrap?.Modal?.VERSION};}""")
   self.assertTrue(data['visible']);self.assertTrue(data['clickable']);self.assertFalse(data['in_main']);self.assertFalse(self.errors)
  def test_pause_player_controls(self):

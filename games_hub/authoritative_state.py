@@ -708,7 +708,19 @@ def observe_snapshot(
     context, display, standard = _normalize_snapshot(payload, runtime)
     context_fingerprint = _json_fingerprint(context)
     display_fingerprint = _json_fingerprint(display)
-    context_changed = context_fingerprint != runtime.context_fingerprint
+    starts_at = _aware_datetime(context['starts_at'])
+    ends_at = _aware_datetime(context['ends_at'])
+    # Host actions can update these columns before the next broadcast.
+    # Observing an already committed transition must not invalidate valid actions.
+    context_changed = (
+        context['phase'] != runtime.phase
+        or context['current_question_id'] != runtime.current_question_id
+        or context['current_round_id'] != runtime.current_round_id
+        or context['current_set_id'] != runtime.current_set_id
+        or starts_at != runtime.starts_at
+        or ends_at != runtime.ends_at
+    )
+    context_fingerprint_changed = context_fingerprint != runtime.context_fingerprint
     display_changed = display_fingerprint != runtime.display_fingerprint
     previous_question_id = _text(runtime.current_question_id)
     if context_changed or display_changed:
@@ -720,8 +732,8 @@ def observe_snapshot(
     runtime.current_question_id = context['current_question_id']
     runtime.current_round_id = context['current_round_id']
     runtime.current_set_id = context['current_set_id']
-    runtime.starts_at = _aware_datetime(context['starts_at'])
-    runtime.ends_at = _aware_datetime(context['ends_at'])
+    runtime.starts_at = starts_at
+    runtime.ends_at = ends_at
     runtime.context_fingerprint = context_fingerprint
     runtime.display_fingerprint = display_fingerprint
     standard['state_revision'] = runtime.state_revision
@@ -779,7 +791,7 @@ def observe_snapshot(
         public_snapshot.pop(participant_field, None)
     public_snapshot_changed = public_snapshot != (runtime.public_snapshot or {})
     runtime.public_snapshot = public_snapshot
-    if context_changed or display_changed or public_snapshot_changed:
+    if context_changed or context_fingerprint_changed or display_changed or public_snapshot_changed:
         runtime.save(update_fields=[
             'state_revision',
             'context_revision',
@@ -1024,6 +1036,7 @@ def _transition_question_phase(
     uses_content_phase: bool | None = None,
     question_presentation_duration_ms: int | None = None,
     question_reveal_ms_per_character: int | None = None,
+    next_round_id: int | None = None,
     at=None,
 ) -> QuestionPhaseDecision:
     action_id, action_revision = _question_phase_action_context(action)
@@ -1147,6 +1160,7 @@ def _transition_question_phase(
             'present_question': capabilities.initial_phase,
             'reveal_question_content': GameRuntimeState.QUESTION_PHASE_CONTENT_VISIBLE,
             'open_answering': GameRuntimeState.QUESTION_PHASE_ANSWERING_OPEN,
+            'continue_sorting_round': GameRuntimeState.QUESTION_PHASE_ANSWERING_OPEN,
         }.get(action_type)
         if not target_phase:
             return QuestionPhaseDecision(
@@ -1158,10 +1172,12 @@ def _transition_question_phase(
             )
 
         current_phase = runtime.question_phase
-        idempotent = current_phase == target_phase and question_id == runtime.current_question_id
+        continuing_round = action_type == 'continue_sorting_round'
+        idempotent = not continuing_round and current_phase == target_phase and question_id == runtime.current_question_id
         expected_phase = {
             'present_question': '',
             'reveal_question_content': GameRuntimeState.QUESTION_PHASE_PROMPT_VISIBLE,
+            'continue_sorting_round': GameRuntimeState.QUESTION_PHASE_ANSWERING_OPEN,
             'open_answering': (
                 GameRuntimeState.QUESTION_PHASE_CONTENT_VISIBLE
                 if capabilities.uses_content_phase
@@ -1196,6 +1212,13 @@ def _transition_question_phase(
 
         transition_at = _aware_datetime(at) or timezone.now()
         if action_type == 'present_question' and not idempotent:
+            from .game_intro import INTRO_QUESTION_LOCK_MESSAGE, intro_blocks_question_start
+
+            if intro_blocks_question_start(runtime.game_step, at=transition_at):
+                return QuestionPhaseDecision(
+                    False, 'intro_not_finished', INTRO_QUESTION_LOCK_MESSAGE,
+                    runtime.pk, runtime.state_revision, _runtime_snapshot_payload(runtime, at=transition_at),
+                )
             runtime.public_snapshot = dict(runtime.public_snapshot or {})
             runtime.public_snapshot.pop('completed_question_id', None)
             if question_presentation_duration_ms is not None:
@@ -1245,7 +1268,7 @@ def _transition_question_phase(
                 _runtime_snapshot_payload(runtime, at=transition_at),
             )
         if (
-            action_type == 'open_answering'
+            action_type in {'open_answering', 'continue_sorting_round'}
             or (
                 action_type == 'present_question'
                 and capabilities.auto_open_answering_after_presentation
@@ -1309,6 +1332,8 @@ def _transition_question_phase(
             else:
                 runtime.starts_at = transition_at
                 runtime.ends_at = transition_at + timedelta(seconds=duration)
+                if continuing_round:
+                    runtime.current_round_id = str(next_round_id)
             runtime.state_revision += 1
             runtime.context_revision = runtime.state_revision
 
@@ -1317,6 +1342,7 @@ def _transition_question_phase(
         runtime.save(update_fields=[
             'question_phase',
             'current_question_id',
+            'current_round_id',
             'question_presented_at',
             'content_revealed_at',
             'starts_at',
@@ -1359,6 +1385,16 @@ def reveal_question_content(**kwargs) -> QuestionPhaseDecision:
 
 def open_answering(**kwargs) -> QuestionPhaseDecision:
     return _transition_question_phase(action_type='open_answering', **kwargs)
+
+
+def continue_sorting_round(*, next_round_id: int, **kwargs) -> QuestionPhaseDecision:
+    """Open the next Sorting Ladder round while retaining the set's presentation."""
+    return _transition_question_phase(
+        game_key='sorting_ladder',
+        action_type='continue_sorting_round',
+        next_round_id=next_round_id,
+        **kwargs,
+    )
 
 
 def finish_question_flow(

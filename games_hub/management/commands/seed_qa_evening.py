@@ -318,21 +318,14 @@ class Command(BaseCommand):
             round_time_limit=35,
             created_by=creator,
         )
-        answer_data = [
-            ("Baden-Wuerttemberg", ["Baden Wuerttemberg", "BW"]),
-            ("Bayern", []),
-            ("Berlin", []),
-            ("Hamburg", []),
-            ("Hessen", []),
-            ("Nordrhein-Westfalen", ["Nordrhein Westfalen", "NRW"]),
-            ("Sachsen", []),
-            ("Thueringen", ["Thuringen", "Thueringen"]),
+        answers = [
+            "Baden-Wuerttemberg", "Bayern", "Berlin", "Hamburg", "Hessen",
+            "Nordrhein-Westfalen", "Sachsen", "Thueringen",
         ]
-        for canonical_text, aliases in answer_data:
+        for canonical_text in answers:
             WerWeissMehrAnswerOption.objects.create(
                 question=question,
                 canonical_text=canonical_text,
-                aliases=aliases,
             )
         question.recalculate_answer_sort_order()
         game.selected_questions.set([question])

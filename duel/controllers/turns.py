@@ -2,6 +2,7 @@
 from django.db import connection, transaction
 from django.utils import timezone
 from games_hub.authoritative_state import _retry_sqlite_locked
+from games_hub.game_intro import intro_blocks_question_start
 from games_hub.models import HubParticipant
 from ..commands import ActorContext, CommandRejected, HandlerResult, execute_action
 from ..contracts import RoundOutcome, RoundResult
@@ -78,7 +79,7 @@ def start_round(*, instance_id, unit_id, actor, client_action_id, starting_parti
         if starting_participant_id not in (context.instance.participant_a_id, context.instance.participant_b_id):
             return _reject("invalid_starting_party")
         now = timezone.now()
-        if context.instance.hub_game_step.intro_ends_at and now < context.instance.hub_game_step.intro_ends_at:
+        if intro_blocks_question_start(context.instance.hub_game_step, at=now):
             return _reject("intro_not_finished")
         context.unit.status, context.unit.started_at = "active", now
         context.unit.full_clean(); context.unit.save(update_fields=["status", "started_at", "updated_at"])
@@ -208,6 +209,8 @@ def get_state(*, instance_id, unit_id, actor=None):
                 else:
                     data["cards"] = [{"id": a["id"], "text": a["text"] if a["id"] in progress or host or revealed else None,
                         "revealed": a["id"] in progress} for a in material["answers"]]
+                if host and instance.game_key in {"assign", "sorting_ladder"}:
+                    data["host_solution"] = material["solution"]
             if phase in {Phase.NEEDS_RESOLUTION, Phase.RESOLUTION_REVEALED}:
                 data["resolution_reason"] = "solved_task_policy_unresolved"
             if phase in {Phase.SHOW_RESULT, Phase.COMPLETED}:

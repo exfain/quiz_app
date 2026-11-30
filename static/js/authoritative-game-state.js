@@ -277,6 +277,7 @@
                     latestByIdentity.set(identity, Object.assign({}, state));
                 }
             }
+            window.HostQuestionIntro?.update(payload?.intro);
         }, true);
 
         const nativeSend = socket.send.bind(socket);

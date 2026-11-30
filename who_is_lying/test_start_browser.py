@@ -102,7 +102,9 @@ class WhoLyingStartBrowserFlowTests(_BrowserLiveServerTestCase):
         )
 
         self.host_context = self._browser.new_context()
-        self.participant_contexts = [self._browser.new_context(), self._browser.new_context()]
+        touch_flow = self._testMethodName == 'test_person_choices_survive_reload_toggle_and_normal_set_end_for_two_players'
+        participant_options = {'has_touch': True, 'is_mobile': True, 'viewport': {'width': 390, 'height': 844}} if touch_flow else {}
+        self.participant_contexts = [self._browser.new_context(**participant_options) for _ in range(2)]
         for context in [self.host_context, *self.participant_contexts]:
             install_browser_test_stubs(context)
         self.host_page = self.host_context.new_page()
@@ -214,7 +216,7 @@ class WhoLyingStartBrowserFlowTests(_BrowserLiveServerTestCase):
         alice, bob = self.participant_pages
 
         def press(page, selected):
-            page.click('#accuseLiarBtn')
+            page.tap('#accuseLiarBtn')
             page.wait_for_function(
                 "selected => document.getElementById('accuseLiarBtn').getAttribute('aria-pressed') === String(selected) && !document.getElementById('accuseLiarBtn').disabled",
                 arg=selected, timeout=self.TIMEOUT,
@@ -222,6 +224,7 @@ class WhoLyingStartBrowserFlowTests(_BrowserLiveServerTestCase):
 
         first_name = alice.locator('#currentPersonName').inner_text()
         press(alice, True)
+        self.assertTrue(alice.locator('#personChoiceStatus').is_hidden())
         press(alice, False)
         press(alice, True)
         alice.reload()
@@ -241,6 +244,8 @@ class WhoLyingStartBrowserFlowTests(_BrowserLiveServerTestCase):
                 arg=first_name, timeout=self.TIMEOUT,
             )
             self.assertEqual(page.locator('#accuseLiarBtn').get_attribute('aria-pressed'), 'false')
+            self.assertFalse(page.locator('#accuseLiarBtn').evaluate("e => e.classList.contains('is-selected')"))
+            self.assertTrue(page.locator('#personChoiceStatus').is_hidden())
             self.assertFalse(page.locator('#accuseLiarBtn').is_disabled())
         second_name = alice.locator('#currentPersonName').inner_text()
         press(alice if truth_by_name[second_name] else bob, True)

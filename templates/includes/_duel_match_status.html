@@ -1,4 +1,5 @@
 {% load static %}
-<section id="duel-match-status" class="duel-shell" aria-live="polite"><p id="duel-round-reason"></p><p id="duel-match-notice"></p>
-{% if role == 'host' %}<button type="button" id="finish-match-draw" hidden>Ohne weitere Aufgaben: Match unentschieden abschließen</button>{% endif %}</section>
+<section id="duel-match-status" class="duel-shell"><div aria-live="polite"><p id="duel-round-reason"></p><p id="duel-match-notice"></p></div>
+{% if role == 'host' %}<button type="button" id="finish-match-draw" hidden>Ohne weitere Aufgaben: Match unentschieden abschließen</button>{% endif %}
+{% if role == 'participant' %}{% include 'includes/_participant_fullscreen.html' with fullscreen_disclosure=True %}{% endif %}</section>
 <script src="{% static 'js/duel-match-status.js' %}"></script>

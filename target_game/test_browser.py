@@ -48,6 +48,8 @@ class TargetBrowserTests(browser.SessionBrowserBase):
         for page in players:page.wait_for_url('**/target/play/**')
         players[0].wait_for_selector('#sessionGameStartIntro[hidden]',state='attached',timeout=25000)
         host.select_option('#task',str(self.task.pk));self.click_response(host,'#prepare')
+        host.locator('#host-solutions li').first.wait_for()
+        self.assertIn('München', host.locator('#host-solutions li').all_inner_texts())
         for side,page in enumerate(players):
             page.wait_for_selector('#nomination:not([hidden])');self.click_response(page,'#ready')
             page.wait_for_selector('#goal-form:not([hidden])');page.fill('#goal','3' if side==2 else '2');self.click_response(page,'#commit-goal')
@@ -88,6 +90,8 @@ class TargetBrowserTests(browser.SessionBrowserBase):
         self.click_response(host,f'[data-answer-id="{answer_id}"]')
         host.wait_for_function("document.getElementById('corrections').textContent.includes('Hostkorrektur')")
         self.click_response(host,'#publish')
+        host.locator('.host-list-task-picker[data-host-played] .host-list-played-label').wait_for()
+        self.assertIn('Bereits gespielt', host.locator('#task option:checked').text_content())
         for page in (host,*players):page.wait_for_selector('#results:not([hidden])')
         frame.locator('#results:not([hidden])').wait_for()
         points=4 if mode=='ranking' else 2;failed=1 if mode=='ranking' else 0

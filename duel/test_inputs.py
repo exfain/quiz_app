@@ -84,7 +84,11 @@ class WhereDuelTests(InputFixture):
         self.question.image = SimpleUploadedFile('SECRET-LOCATION.png', image.getvalue(), content_type='image/png'); self.question.save()
         self.prepare(); url = reverse('duel:input_image', args=[self.hub.code, self.instance.pk, self.unit.pk, 'spectator'])
         self.assertEqual(self.spectator.get(url).status_code, 404)
-        self.assertEqual(self.command('start').status_code, 200)
+        started = self.command('start')
+        self.assertEqual(started.status_code, 200)
+        self.assertEqual(started.json()['snapshot']['host_solution']['latitude'], self.question.correct_latitude)
+        for role in ('participant', 'spectator'):
+            self.assertNotIn('host_solution', self.snapshot(role))
         response = self.spectator.get(url); self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Content-Type'], 'image/png')
         self.assertNotIn('Location', Image.open(BytesIO(response.content)).info)
@@ -346,7 +350,7 @@ class InputHubTests(InputFixture):
 
     def test_fresh_worker_process_recovers_saved_deadline_without_clients(self):
         self.prepare(); clock = timezone.now()-timedelta(minutes=3)
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=clock-timedelta(seconds=1))
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=clock-timedelta(seconds=5))
         with patch('django.utils.timezone.now', return_value=clock):
             response = self.command('start'); self.assertEqual(response.status_code, 200, response.content)
         with worker_environment() as (command, options):

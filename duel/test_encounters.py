@@ -44,7 +44,7 @@ class EncounterTests(TransactionTestCase):
 
     def prepare(self):
         self.instance = DuelGameInstance.objects.get(hub_game_step=self.step)
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=1))
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=5))
         response = self.host.post(reverse('duel:match_api', args=[self.hub.code, self.instance.pk, 'host']),
             {'action': 'prepare', 'question_id': self.question.pk, 'previous_unit_id': None, 'client_action_id': str(uuid4())}, content_type='application/json')
         self.assertEqual(response.status_code, 200, response.content)

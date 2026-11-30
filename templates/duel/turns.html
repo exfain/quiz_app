@@ -5,7 +5,9 @@
 <header class="vhs-theme-header"><h1>{{ title }} · Duell</h1><p id="names"></p></header>{% csrf_token %}
 <p id="error" role="alert"></p><p id="phase" aria-live="polite">Verbinde …</p>
 <section id="waiting" hidden>{% include 'includes/_participant_start_waiting.html' with waiting_game_title=title %}</section>
-<section id="question-card" class="question-card qa-active-answer-card" hidden><h2 id="question"></h2><p id="description"></p><p id="turn" aria-live="polite"></p><div id="board"></div></section>
+<section id="question-card" class="question-card qa-active-answer-card" hidden><h2 id="question"></h2><p id="description"></p><p id="turn" aria-live="polite"></p><div id="board"></div>
+{% if role == 'host' %}<section id="host-solution-card" hidden><h3>Richtige Lösung</h3><div id="host-solution"></div></section>{% endif %}
+</section>
 {% if role == 'host' %}<section id="host-controls">
 <label>Frage / Aufgabe <select id="question-select"><option value="">Bitte auswählen</option></select></label><button id="prepare">Aufgabe vorbereiten</button>
 <label id="starting-label" hidden>Erster Zug <select id="starting-party"><option value="">Partei auswählen</option></select></label><button id="start" hidden>Aufgabe starten</button>

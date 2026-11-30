@@ -8,6 +8,9 @@ from django.utils import timezone
 
 from games_website.models import SyncBase
 
+TRUE_FALSE_LABELS = {'True': 'Stimmt', 'False': 'Stimmt Nicht'}
+
+
 class Quiz(SyncBase):
     STATUS_CHOICES = [
         ('waiting', 'Waiting'),
@@ -348,6 +351,10 @@ class QuizQuestion(SyncBase):
             }
         )
 
+    def get_display_correct_answer(self):
+        answer = self.get_formatted_correct_answer()
+        return TRUE_FALSE_LABELS[answer] if self.question_type == 'true_false' else answer
+
     def is_correct_answer(self, answer):
         """Check if the provided answer is correct"""
         if self.question_type in ['multiple_choice', 'true_false']:
@@ -449,6 +456,11 @@ class QuizAnswer(SyncBase):
         
         # Update participant's total score
         self.participant.calculate_score()
+
+    def get_display_answer(self):
+        if self.question.question_type == 'true_false':
+            return TRUE_FALSE_LABELS.get(self.answer_text, self.answer_text)
+        return self.answer_text
 
     @staticmethod
     def _points_from_short_answer_results(results):

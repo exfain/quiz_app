@@ -705,7 +705,7 @@
                         </div>
                         <div class="mb-3">
                             <label class="form-label fw-semibold">Korrekte Antworten *</label>
-                            <textarea class="form-control" id="wwm-answers" rows="8" placeholder="Eine Antwort pro Zeile. Aliases optional nach |, z.B. Nordrhein-Westfalen | NRW; Nordrhein Westfalen"></textarea>
+                            <textarea class="form-control" id="wwm-answers" rows="8" placeholder="Eine richtige Antwort pro Zeile"></textarea>
                             <small class="text-muted">Die Anzeige im Spiel wird alphabetisch nach der kanonischen Antwort sortiert.</small>
                         </div>
                         <div class="d-flex justify-content-end">
@@ -1431,10 +1431,7 @@ function setGenericFormForEdit(type, q) {
         document.getElementById('wwm-id').value = q.id;
         document.getElementById('wwm-question').value = q.question_text || '';
         document.getElementById('wwm-time').value = q.round_time_limit ?? 30;
-        document.getElementById('wwm-answers').value = (q.answers || []).map(answer => {
-            const aliases = Array.isArray(answer.aliases) && answer.aliases.length ? ` | ${answer.aliases.join('; ')}` : '';
-            return `${answer.canonical_text || ''}${aliases}`;
-        }).join('\n');
+        document.getElementById('wwm-answers').value = (q.answers || []).map(answer => answer.canonical_text || '').join('\n');
     }
 
     document.getElementById('genericQuestionFormCard').scrollIntoView({ behavior: 'smooth' });
@@ -1572,13 +1569,7 @@ document.getElementById('createGameBtn').addEventListener('click', function () {
         if (questionText && answerLines.length) {
             payload.question_text = questionText;
             payload.round_time_limit = parseInt(document.getElementById('wwm-time').value) || 30;
-            payload.answers = answerLines.map(line => {
-                const [canonical, aliasText] = line.split('|');
-                return {
-                    canonical_text: (canonical || '').trim(),
-                    aliases: aliasText ? aliasText.split(';').map(alias => alias.trim()).filter(Boolean) : [],
-                };
-            }).filter(answer => answer.canonical_text);
+            payload.answers = answerLines.map(canonical_text => ({canonical_text}));
         }
     }
 
@@ -3112,13 +3103,7 @@ document.getElementById('wwm-submit').addEventListener('click', function () {
         .filter(Boolean);
     if (!questionText) { alert('Frage ist ein Pflichtfeld.'); return; }
     if (!answerLines.length) { alert('Mindestens eine korrekte Antwort ist erforderlich.'); return; }
-    const answers = answerLines.map(line => {
-        const [canonical, aliasText] = line.split('|');
-        return {
-            canonical_text: (canonical || '').trim(),
-            aliases: aliasText ? aliasText.split(';').map(alias => alias.trim()).filter(Boolean) : [],
-        };
-    }).filter(answer => answer.canonical_text);
+    const answers = answerLines.map(canonical_text => ({canonical_text}));
     const wwmId = parseInt(document.getElementById('wwm-id').value);
     const payload = {
         question_text: questionText,

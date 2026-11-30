@@ -17,7 +17,10 @@ from games_hub.authoritative_state import (
     present_question,
     reset_question_flow,
 )
-from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
+from games_hub.lobby_return_flow import (
+    ensure_session_players_ready_for_game_start_for_room,
+    refresh_game_socket_presence,
+)
 from games_hub.models import GameRuntimeState, HubGameStep
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime,
@@ -601,7 +604,8 @@ class EstimationConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer)
         participant = await self.get_participant_by_name(participant_name, hub_session)
         
         if participant:
-            await self.mark_participant_active(participant['id'])
+            if not await self.mark_participant_active(participant['id']):
+                return
             quiz = await self.get_quiz()
             if quiz and quiz.status == 'inactive':
                 await self.send(text_data=json.dumps({'type': 'quiz_inactive'}))
@@ -1155,6 +1159,9 @@ class EstimationConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer)
         snapshot.pop('question', None)
         snapshot.pop('answer_options', None)
         snapshot.pop('answer_duration_seconds', None)
+        duration = action.get('custom_time_limit')
+        if type(duration) is int and duration > 0:
+            snapshot['answer_duration_seconds'] = duration
         snapshot.pop('completed_question_id', None)
         snapshot['prepared_question_id'] = requested_id
         snapshot['question_shell_prepared'] = True
@@ -1206,6 +1213,7 @@ class EstimationConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer)
                 'snapshot': current_snapshot('estimation', self.room_code, hub_session_code),
             }
         snapshot.pop('prepared_question_id', None)
+        snapshot.pop('answer_duration_seconds', None)
         snapshot['question_shell_prepared'] = True
         runtime.state_revision += 1
         runtime.context_revision = runtime.state_revision
@@ -1340,13 +1348,8 @@ class EstimationConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer)
 
     @database_sync_to_async
     def mark_participant_active(self, participant_id):
-        try:
-            participant = EstimationParticipant.objects.get(id=participant_id)
-            participant.is_active = True
-            participant.last_activity = timezone.now()
-            participant.save()
-        except EstimationParticipant.DoesNotExist:
-            pass
+        participant = EstimationParticipant.objects.filter(pk=participant_id).first()
+        return bool(participant and refresh_game_socket_presence(participant))
 
     @database_sync_to_async
     def get_final_scores(self):

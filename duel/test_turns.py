@@ -82,6 +82,10 @@ class TurnFixture(reference.OralFixture):
 class TurnRules:
     def test_turns_alternate_and_error_awards_only_opponent_after_reveal(self):
         state = self.start()
+        if self.key in ('assign', 'sorting_ladder'):
+            self.assertEqual(self.snapshot('host')['host_solution'], state.material['solution'])
+            for role in ('participant', 'spectator'):
+                self.assertNotIn('host_solution', self.snapshot(role))
         for side in (0, 1):
             self.assertEqual(self.snapshot()['current_participant_id'], self.parties[side].pk)
             response = self.record(); self.assertEqual(response.status_code, 200, response.content)

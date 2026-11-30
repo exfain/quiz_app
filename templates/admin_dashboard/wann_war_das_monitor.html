@@ -199,6 +199,7 @@ function applyState(data) {
     const previousRound = latestState?.current_round_id;
     const previousQuestionState = latestState?.question_state;
     latestState = data;
+    window.HostQuestionList?.setPlayed(data.played_question_ids || []);
     const layout = document.querySelector('[data-host-layout]');
     layout.dataset.hostScreen = data.question ? (data.question_state === 'revealed' ? 'review' : 'question') : 'overview';
     layout.dataset.hostRoundText = data.question_number > 0 ? `Frage ${data.question_number}` : '';

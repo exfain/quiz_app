@@ -20,7 +20,7 @@ import uuid
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from games_hub.quiz_rounds import current_round
-from QuizGame.models import Quiz, QuizQuestion, QuizParticipant, QuizAnswer, QuizSession, QuizBundle
+from QuizGame.models import TRUE_FALSE_LABELS, Quiz, QuizQuestion, QuizParticipant, QuizAnswer, QuizSession, QuizBundle
 from sorting_ladder.models import SortingLadderGame, SortingLadderParticipant, SortingQuestion, SortingItem, SortingLadderSession, SortingBundle
 from sorting_ladder.runtime import sorting_ladder_reveal_ready_at
 from Assign.models import AssignQuiz, AssignQuestion, AssignParticipant, AssignBundle
@@ -54,6 +54,7 @@ from games_hub.active_game_guard import (
 )
 from games_hub.models import GameRuntimeState, HubSession, HubParticipant, HubGameStep
 from games_hub.host_permissions import authorize_game_host, user_can_manage_hub_session
+from games_hub.game_intro import INTRO_QUESTION_LOCK_MESSAGE, standard_intro_blocks_question_start
 from games_hub.authoritative_state import current_snapshot, present_question, reset_question_flow
 from games_hub.unit_tutorial_runtime import get_unit_tutorial_state, is_current_unit_tutorial_question, is_unit_tutorial_question
 from games_website.services import sync_all_models_to_supabase, restore_all_models_from_supabase
@@ -134,6 +135,12 @@ def _dispatch_quiz_host_action(request, quiz, game_key, method, data=None):
         data.setdefault('game_id', str(quiz.id))
         data.setdefault('state_revision', snapshot['state_revision'])
         data.setdefault('client_action_id', str(uuid.uuid4()))
+    if method == 'handle_admin_send_question' and standard_intro_blocks_question_start(
+        game_key, quiz.room_code, data.get('hub_session') or data.get('hub_session_code'),
+    ):
+        return JsonResponse({
+            'success': False, 'code': 'intro_not_finished', 'error': INTRO_QUESTION_LOCK_MESSAGE,
+        }, status=409)
     responses = []
 
     async def capture_send(text_data=None, **kwargs):
@@ -159,6 +166,28 @@ def _get_active_hub_session_code_for_room(game_key, room_code):
     active_step = steps.filter(session__ended_at__isnull=True).order_by('-id').first()
     step = active_step or steps.order_by('-id').first()
     return step.session.code if step else None
+
+
+def _host_played_question_ids(game_key, quiz, session_code, history):
+    """Room-level histories represent the current run, not an earlier Hub session."""
+    if quiz.status == 'waiting':
+        return []
+    if session_code:
+        steps = HubGameStep.objects.filter(
+            game_key=game_key, room_code=quiz.room_code,
+        )
+        if steps.filter(session__code=session_code).exists():
+            if not quiz.started_at:
+                return []
+            owner = (
+                steps.filter(session__started_at__lte=quiz.started_at)
+                .order_by('-session__started_at', '-pk')
+                .values_list('session__code', flat=True)
+                .first()
+            )
+            if owner != session_code:
+                return []
+    return list(dict.fromkeys(question_id for question_id in history if question_id))
 
 
 def _guard_session_game_start(request, game_key, room_code):
@@ -708,8 +737,20 @@ def clue_rush_monitor(request, room_code):
             )
 
     response_session_code = hub_session or _get_active_hub_session_code_for_room('clue_rush', room_code)
-    live_response_question = quiz.current_question
-    scoped_live_answers = ClueAnswer.objects.filter(quiz=quiz, round_number=clue_round(quiz)).select_related('participant', 'question')
+    played_question_ids = _host_played_question_ids(
+        'clue_rush', quiz, response_session_code, quiz_session.question_rounds,
+    )
+    review_question = None
+    if (
+        not quiz.current_question_id
+        and request.GET.get('overview') != '1'
+        and quiz.status in ('active', 'inactive')
+        and quiz_session.finalized_question_id in played_question_ids
+    ):
+        review_question = ClueQuestion.objects.filter(pk=quiz_session.finalized_question_id).first()
+    live_response_question = quiz.current_question or review_question
+    response_round = clue_round(quiz)
+    scoped_live_answers = ClueAnswer.objects.filter(quiz=quiz, round_number=response_round).select_related('participant', 'question')
     if quiz.started_at:
         scoped_live_answers = scoped_live_answers.filter(submitted_at__gte=quiz.started_at)
     if response_session_code is not None:
@@ -727,6 +768,7 @@ def clue_rush_monitor(request, room_code):
                 'participant_id': response.participant_id,
                 'participant_name': response.participant.name,
                 'question_id': response.question_id,
+                'round_number': response.round_number,
                 'answer_text': response.answer_text,
                 'is_correct': response.is_correct,
                 'is_manual_override': response.is_manually_corrected,
@@ -743,6 +785,10 @@ def clue_rush_monitor(request, room_code):
         'participants': participants,
         'participant_count': participants.count(),
         'available_questions': available_questions,
+        'host_played_question_ids': played_question_ids,
+        'display_question': quiz.current_question or review_question,
+        'review_question': review_question,
+        'hub_session': response_session_code,
         'quiz_session': quiz_session,
         'current_clue_time_left': current_clue_time_left,
         'current_clue_has_next': current_clue_has_next,
@@ -753,6 +799,8 @@ def clue_rush_monitor(request, room_code):
             response_session_code,
         ),
         'initial_live_responses': initial_live_responses,
+        'response_question_id': live_response_question.pk if live_response_question else None,
+        'response_round_number': response_round,
         'lobby_url': _get_lobby_url(request, room_code),
         'current_unit_is_tutorial': is_current_unit_tutorial_question('clue_rush', quiz.room_code, response_session_code, quiz.current_question_id),
     }
@@ -833,6 +881,7 @@ def promote_clue_rush_answer_correct(request, room_code):
             'participant_id': answer.participant_id,
             'participant_name': answer.participant.name,
             'question_id': answer.question_id,
+            'round_number': answer.round_number,
             'answer_text': answer.answer_text,
             'hub_session_code': answer.participant.hub_session_code,
             'is_correct': True,
@@ -960,6 +1009,10 @@ def sorting_ladder_monitor(request, room_code):
         'participants': participants,
         'participant_count': participants.count(),
         'available_questions': available_questions,
+        'host_played_question_ids': _host_played_question_ids(
+            'sorting_ladder', quiz, hub_session,
+            session.question_rounds,
+        ),
         'session': session,
         'question_runtime': question_runtime,
         'sorting_reveal_ready_at': reveal_ready_at,
@@ -1725,16 +1778,11 @@ def _parse_wer_weiss_mehr_answers(raw_answers):
     for item in raw_answers or []:
         if isinstance(item, dict):
             canonical = (item.get('canonical_text') or item.get('text') or '').strip()
-            aliases = item.get('aliases') or []
-            if isinstance(aliases, str):
-                aliases = [part.strip() for part in re.split(r'[;,]', aliases) if part.strip()]
         else:
-            parts = [part.strip() for part in str(item).split('|', 1)]
-            canonical = parts[0]
-            aliases = [part.strip() for part in re.split(r'[;,]', parts[1])] if len(parts) > 1 else []
-            aliases = [alias for alias in aliases if alias]
+            # Older clients could send "answer | alias" as a line.
+            canonical = str(item).split('|', 1)[0].strip()
         if canonical:
-            answers.append({'canonical_text': canonical, 'aliases': aliases})
+            answers.append({'canonical_text': canonical})
     return answers
 
 
@@ -1753,7 +1801,6 @@ def _replace_wer_weiss_mehr_answers(question, answers):
         WerWeissMehrAnswerOption.objects.create(
             question=question,
             canonical_text=answer['canonical_text'],
-            aliases=answer.get('aliases') or [],
         )
     question.recalculate_answer_sort_order()
 
@@ -1791,7 +1838,6 @@ def _serialize_wer_weiss_mehr_question(question):
             {
                 'id': answer.id,
                 'canonical_text': answer.canonical_text,
-                'aliases': answer.aliases if isinstance(answer.aliases, list) else [],
                 'sort_order': answer.sort_order,
             }
             for answer in answers
@@ -3831,17 +3877,36 @@ def quiz_monitor(request, room_code):
     host_progress = round_progress(quiz, 'quiz', hub_session,
         question_id=quiz.current_question_id or getattr(prepared_question, 'id', None), prepared=prepared_question is not None)
 
+    host_question_details = {}
+    for question in (*available_questions, quiz.current_question, quiz.tutorial_question):
+        if question and question.pk not in host_question_details:
+            options = (
+                [('', label) for label in TRUE_FALSE_LABELS.values()]
+                if question.question_type == 'true_false'
+                else question.get_options() if question.question_type == 'multiple_choice' else []
+            )
+            host_question_details[question.pk] = {
+                'options': [{'key': key, 'text': label} for key, label in options],
+                'solution': question.get_display_correct_answer(),
+            }
+
     context = {
         'quiz': quiz,
         'participants': participants,
         'participant_count': participants.count(),
         'available_questions': available_questions,
+        'host_played_question_ids': _host_played_question_ids(
+            'quiz', quiz, hub_session,
+            quiz_session.question_rounds,
+        ),
         'quiz_session': quiz_session,
         'prepared_question': prepared_question,
         'prepared_question_number': prepared_question_number,
         'host_question_number': host_progress['current'] or 0,
         'host_total_questions': host_progress['total'] or 0,
         'host_active_question': quiz.current_question or prepared_question,
+        'host_question_details': host_question_details,
+        'response_round_number': current_round(quiz),
         'lobby_url': _get_lobby_url(request, room_code),
         'current_unit_is_tutorial': is_current_unit_tutorial_question('quiz', quiz.room_code, hub_session, quiz.current_question_id),
         'question_runtime': question_runtime,
@@ -3889,9 +3954,9 @@ def _serialize_quiz_live_response(response):
         field_results = response.get_short_answer_field_results()
 
     is_manual_override = (
-        effective_question_type == 'short_answer'
-        and response.is_correct
-        and not question.is_correct_answer(response.answer_text)
+        any(field['manual_override'] for field in field_results)
+        if response.field_results
+        else effective_question_type == 'short_answer' and response.is_correct and not question.is_correct_answer(response.answer_text)
     )
     return {
         'answer_id': response.id,
@@ -4728,7 +4793,7 @@ def api_live_responses(request, room_code):
             # this session so responses are still visible after the page reload.
             if not quiz.started_at:
                 return JsonResponse({'success': True, 'responses': []})
-            recent_qs = answers.filter(submitted_at__gte=quiz.started_at).select_related('participant', 'question').order_by('-submitted_at')[:20]
+            recent_qs = answers.filter(submitted_at__gte=quiz.started_at).select_related('participant', 'question').order_by('-submitted_at')
             responses_data = [_serialize_quiz_live_response(response) for response in recent_qs]
             return JsonResponse({'success': True, 'responses': responses_data})
 
@@ -4738,7 +4803,7 @@ def api_live_responses(request, room_code):
             qs = qs.filter(submitted_at__gte=quiz.question_start_time)
         elif quiz.started_at:
             qs = qs.filter(submitted_at__gte=quiz.started_at)
-        responses = qs.select_related('participant', 'question').order_by('-submitted_at')[:20]
+        responses = qs.select_related('participant', 'question').order_by('-submitted_at')
 
         # Build key→text map for multiple choice display
         option_map = {}
@@ -5831,6 +5896,18 @@ def assign_monitor(request, room_code):
     )
     current_question = runtime.question if runtime_is_current else quiz.current_question
     total_rounds_current = len(current_question.correct_matches or {}) if current_question else 0
+    correct_pairs = []
+    if current_question:
+        for left_index, left in enumerate(current_question.left_items):
+            right_index = (current_question.correct_matches or {}).get(str(left_index))
+            if isinstance(right_index, str) and right_index.isascii() and right_index.isdecimal():
+                right_index = int(right_index)
+            if type(right_index) is int and 0 <= right_index < len(current_question.right_items):
+                right = current_question.right_items[right_index]
+                correct_pairs.append((
+                    left.get('text', '') if isinstance(left, dict) else left,
+                    right.get('text', '') if isinstance(right, dict) else right,
+                ))
     current_round_ends_at = (
         runtime.round_ends_at
         if (
@@ -5863,11 +5940,16 @@ def assign_monitor(request, room_code):
         'participants': participants,
         'participant_count': participants.count(),
         'available_questions': available_questions,
+        'host_played_question_ids': _host_played_question_ids(
+            'assign', quiz, hub_session,
+            quiz.set_runtimes.filter(hub_session_code=hub_session or '').values_list('question_id', flat=True),
+        ),
         'quiz_session': quiz_session,
         'lobby_url': _get_lobby_url(request, room_code),
         'hub_session': hub_session or '',
         'current_round_index': current_round_index,
         'total_rounds_current': total_rounds_current,
+        'correct_pairs': correct_pairs,
         'current_set_phase': runtime.phase if runtime_is_current else '',
         'current_round_ends_at': current_round_ends_at,
         'current_round_time_left': current_round_time_left,
@@ -6874,6 +6956,10 @@ def estimation_monitor(request, room_code):
         'participants': participants,
         'participant_count': participants.count(),
         'available_questions': available_questions,
+        'host_played_question_ids': _host_played_question_ids(
+            'estimation', quiz, hub_session,
+            quiz_session.question_rounds,
+        ),
         'quiz_session': quiz_session,
         'question_runtime': question_runtime,
         'prepared_question': prepared_question,
@@ -7249,6 +7335,10 @@ def who_monitor(request, room_code):
         'participants': participants,
         'participant_count': participants.count(),
         'available_questions': available_questions,
+        'host_played_question_ids': _host_played_question_ids(
+            'who', quiz, hub_session,
+            quiz_session.question_rounds,
+        ),
         'quiz_session': quiz_session,
         'host_question_number': host_progress['current'] or 0,
         'total_sets': host_progress['total'] or 0,
@@ -7902,7 +7992,12 @@ def who_that_monitor(request, room_code):
     question_phase = question_runtime.get('question_phase')
     manual_question_flow = question_runtime.get('question_flow_mode') == 'manual_three_phase'
     question_answering_open = bool(
-        question_runtime.get('answering_allowed')
+        (
+            question_phase == 'answering_open'
+            and quiz_session.is_question_active
+            and quiz.question_start_time
+            and quiz.question_start_time <= timezone.now()
+        )
         if manual_question_flow
         else quiz_session.is_question_active
     )
@@ -7946,6 +8041,10 @@ def who_that_monitor(request, room_code):
         'participants': participants,
         'participant_count': participants.count(),
         'available_questions': available_questions,
+        'host_played_question_ids': _host_played_question_ids(
+            'who_that', quiz, hub_session,
+            quiz_session.question_rounds,
+        ),
         'quiz_session': quiz_session,
         'active_hub_session_code': active_hub_session_code,
         'display_question': display_question,
@@ -7953,7 +8052,9 @@ def who_that_monitor(request, room_code):
         'question_runtime': question_runtime,
         'question_phase': question_phase,
         'question_answering_open': question_answering_open,
+        'host_answer_deadline': quiz_session.question_end_time,
         'review_question_id': review_question.id if review_question else None,
+        'response_round_number': current_round(quiz),
         'current_question_time_left': current_question_time_left,
         'lobby_url': _get_lobby_url(request, room_code),
         'current_unit_is_tutorial': is_current_unit_tutorial_question('who_that', quiz.room_code, active_hub_session_code, quiz.current_question_id),
@@ -8405,7 +8506,8 @@ def api_who_that_live_responses(request, room_code):
             return JsonResponse({'error': 'Unauthorized'}, status=403)
         
         def serialize_who_that_response(response):
-            is_manual_override = response.is_correct and not response.question.check_answer(response.user_answer)
+            threshold = thresholds.get(response.participant.hub_session_code, 100)
+            is_manual_override = response.is_correct and not response.question.check_answer(response.user_answer, threshold=threshold)
             return {
                 'answer_id': response.id,
                 'game_id': response.quiz_id,
@@ -8463,7 +8565,9 @@ def api_who_that_live_responses(request, room_code):
         if active_hub_session_code:
             responses = responses.filter(participant__hub_session_code=active_hub_session_code)
         from games_hub.quiz_rounds import current_round
-        responses = responses.filter(round_number=current_round(quiz)).order_by('-submitted_at')[:20]
+        responses = list(responses.filter(round_number=current_round(quiz)).order_by('-submitted_at')[:20])
+        session_codes = {response.participant.hub_session_code for response in responses if response.is_correct}
+        thresholds = dict(HubSession.objects.filter(code__in=session_codes).values_list('code', 'text_match_threshold'))
         responses_data = [serialize_who_that_response(response) for response in responses]
         
         return JsonResponse({
@@ -8901,6 +9005,10 @@ def blackjack_monitor(request, room_code):
         'participants': participants,
         'participant_count': len(participants),
         'available_questions': available_questions,
+        'host_played_question_ids': _host_played_question_ids(
+            'blackjack', quiz, hub_session,
+            quiz_session.asked_question_ids,
+        ),
         'quiz_session': quiz_session,
         'question_runtime': question_runtime,
         'lobby_url': _get_lobby_url(request, room_code),

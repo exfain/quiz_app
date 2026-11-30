@@ -15,6 +15,7 @@
     return {'Content-Type':'application/json','X-CSRFToken':root.querySelector('[name=csrfmiddlewaretoken]').value,...(role==='participant'&&token?{Authorization:'Bearer '+token}:{})};}
   function text(parent,value){const node=document.createElement('p');node.textContent=value;parent.append(node);return node;}
   function render(data){state=data;root.dataset.set=data.set_number;root.dataset.status=data.status;
+    window.HostQuestionIntro?.update(data.intro);
     el('status').textContent=data.status==='completed'?'Turnier beendet.':data.set_number?`Set ${data.set_number} · ${data.complete?'Alle Paarungen abgeschlossen.':'Begegnungen laufen. Keine öffentliche Lösung, solange andere noch antworten können.'}`:'Warte auf die erste Auslosung.';
     el('bye').textContent=data.bye.length?'Freilos ohne Punkte: '+data.bye.join(', '):'';
     el('question').textContent=data.question||'';el('options').textContent=(data.options||[]).map(o=>o.text).join(' · ');

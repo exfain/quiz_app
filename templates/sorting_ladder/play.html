@@ -605,6 +605,7 @@
 
         .ladder-slot-row {
             display: flex;
+            position: relative;
             align-items: flex-start; /* align items at the top so triangles sit near top-right */
             justify-content: space-between;
             gap: 0.75rem;
@@ -625,19 +626,14 @@
             transition: background-color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast), margin var(--transition-fast), transform var(--transition-fast);
         }
 
-        .ladder-row.draggable-over {
-            border-color: var(--color-primary);
-            box-shadow: var(--shadow-sm);
-        }
-
-        .ladder-row.preview-before {
-            margin-top: 12px;
-            transform: translateY(2px);
-        }
-
-        .ladder-row.preview-after {
-            margin-bottom: 12px;
-            transform: translateY(-2px);
+        .ladder-slot-row:has(.triangle-container.over)::after {
+            content: '';
+            position: absolute;
+            inset: -4px 0 auto;
+            height: 3px;
+            border-radius: 2px;
+            background: #269405;
+            pointer-events: none;
         }
 
         .ladder-row-text {
@@ -1234,9 +1230,12 @@
 
                 init() {
                     this.connectWebSocket();
-                    //this.bindEvents();
-                    
-                    // Start timer if there's an active question
+                    const ladderColumn = document.getElementById('ladderContainer').parentElement;
+                    ladderColumn.addEventListener('dragover', event => this.onLadderDragOver(event));
+                    ladderColumn.addEventListener('dragleave', event => {
+                        if (!ladderColumn.contains(event.relatedTarget)) this.highlightSortingDropTarget(null);
+                    });
+                    ladderColumn.addEventListener('drop', event => this.onLadderDrop(event));
                 }
 
                 connectWebSocket() {
@@ -1699,6 +1698,11 @@
                         clearInterval(this.roundTimer);
                     }
                     const timerContext = {
+                        game_key: 'sorting_ladder',
+                        game_id: this.gameId || this.roomCode,
+                        current_question_id: this.currentQuestion?.id,
+                        current_set_id: this.currentQuestion?.set_number,
+                        current_round_id: this.currentRound,
                         ends_at: endsAt,
                         server_now: serverNow,
                     };
@@ -1841,12 +1845,6 @@
                         // Number from 1..N to match visual design
                         label.textContent = String(position + 1);
                         target.appendChild(label);
-
-                        target.addEventListener('dragover', (e) => this.onTriangleDragOver(e, target));
-                        target.addEventListener('dragleave', () => {
-                            target.classList.remove('over');
-                        });
-                        target.addEventListener('drop', (e) => this.onTriangleDrop(e, position));
 
                         slotRow.appendChild(target);
 
@@ -2092,7 +2090,23 @@
                     dragged.style.pointerEvents = 'none';
                     const hit = document.elementFromPoint(clientX, clientY);
                     dragged.style.pointerEvents = previousPointerEvents;
-                    return hit?.closest?.('.triangle-container') || null;
+                    return this.getSortingDropTarget(clientX, clientY, hit);
+                }
+
+                getSortingDropTarget(clientX, clientY, hit) {
+                    const ladder = document.getElementById('ladderContainer');
+                    const triangle = hit?.closest('.triangle-container');
+                    if (triangle && ladder.contains(triangle)) return triangle;
+                    const area = ladder.parentElement.getBoundingClientRect();
+                    if (clientX < area.left || clientX > area.right || clientY < area.top || clientY > area.bottom) {
+                        return null;
+                    }
+                    const nextRow = [...ladder.querySelectorAll('.ladder-row')].find(row => {
+                        const rect = row.getBoundingClientRect();
+                        return clientY < rect.top + rect.height / 2;
+                    });
+                    const slot = nextRow ? nextRow.parentElement : ladder.lastElementChild;
+                    return slot?.querySelector('.triangle-container') || null;
                 }
 
                 finishSortingPointerDrag(event, shouldDrop, drag = this.pointerDrag) {
@@ -2111,31 +2125,29 @@
                     }
                 }
 
-                clearLadderPreviews() {
-                    document.querySelectorAll('.ladder-row').forEach(r => {
-                        r.classList.remove('preview-before', 'preview-after', 'draggable-over');
-                    });
+                highlightSortingDropTarget(target) {
+                    document.querySelectorAll('#ladderContainer .triangle-container.over')
+                        .forEach(marker => marker.classList.remove('over'));
+                    target?.classList.add('over');
                 }
 
-                onTriangleDragOver(event, target) {
+                onLadderDragOver(event) {
                     if (this.isInputLocked) return;
+                    const target = this.getSortingDropTarget(event.clientX, event.clientY, event.target);
+                    this.highlightSortingDropTarget(target);
+                    if (!target) return;
                     event.preventDefault();
                     if (event.dataTransfer) {
                         event.dataTransfer.dropEffect = 'move';
                     }
-                    target.classList.add('over');
                 }
 
-                onTriangleDrop(event, position) {
+                onLadderDrop(event) {
                     if (this.isInputLocked) return;
                     event.preventDefault();
-
-                    // Always clear drop-highlight state, even on early exits,
-                    // so a marker cannot remain green without a real placement.
-                    document.querySelectorAll('.triangle-container').forEach(t => t.classList.remove('over'));
-
-                    const pool = document.getElementById('itemPool');
-                    if (!pool) return;
+                    const target = this.getSortingDropTarget(event.clientX, event.clientY, event.target);
+                    this.highlightSortingDropTarget(null);
+                    if (!target) return;
 
                     let droppedId = NaN;
                     if (event.dataTransfer) {
@@ -2147,7 +2159,7 @@
                     }
                     if (isNaN(droppedId)) return;
 
-                    this.placeSortingItemAtPosition(droppedId, position);
+                    this.placeSortingItemAtPosition(droppedId, Number(target.dataset.position));
                 }
 
                 placeSortingItemAtPosition(droppedId, position) {
@@ -2665,7 +2677,7 @@
                         if (data.type === 'lobby_return_countdown_started') {
                             lobbyReturnController.startRecallCountdown(data);
                         } else if (data.type === 'players_recalled_to_lobby') {
-                            lobbyReturnController.returnToLobby({ markInactive: false });
+                            lobbyReturnController.applyRecall(data);
                         } else if (data.type === 'session_ended') {
                             console.log("[HubScript2] Session ended message received.");
                             const u = new URL(`/hub/lobby/${hubCode}/`, window.location.origin);

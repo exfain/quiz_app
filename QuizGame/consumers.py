@@ -7,7 +7,7 @@ from channels.db import database_sync_to_async
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from .models import Quiz, QuizParticipant, QuizQuestion, QuizAnswer, QuizSession
+from .models import TRUE_FALSE_LABELS, Quiz, QuizParticipant, QuizQuestion, QuizAnswer, QuizSession
 from .progress import public_question_number, question_progress
 from .presentation import (
     QUIZ_ANSWER_REVEAL_ANIMATION_MS,
@@ -30,7 +30,10 @@ from games_hub.authoritative_state import (
     reset_question_flow,
     reveal_question_content,
 )
-from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
+from games_hub.lobby_return_flow import (
+    ensure_session_players_ready_for_game_start_for_room,
+    refresh_game_socket_presence,
+)
 from games_hub.models import GameRuntimeState, HubGameStep, HubSession
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime,
@@ -769,6 +772,8 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
                     'type': 'participant_answered',
                     'answer': {
                         'answer_id': answer['answer_id'],
+                        'question_id': answer['question_id'],
+                        'round_number': answer['round_number'],
                         'participant_name': participant_name,
                         'answer_text': answer['display_answer'],
                         'is_correct': answer['is_correct'],
@@ -814,7 +819,8 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
         if participant:
             self.participant_name = participant_name
             self.participant_hub_session = hub_session
-            await self.mark_participant_active(participant['id'])
+            if not await self.mark_participant_active(participant['id']):
+                return
             
             # Broadcast to admin
             await self.channel_layer.group_send(
@@ -1120,6 +1126,7 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
             effective_time_limit = int(snapshot.get('answer_duration_seconds') or stored_question.get('time_limit') or q.time_limit)
             return {
                 'id': q.id,
+                'round_number': current_round(quiz),
                 'scoreboard': self.round_scoreboard(quiz, hub_session_code),
                 'question_number': self.public_question_number(session, hub_session_code),
                 'question_text': q.question_text,
@@ -1211,7 +1218,7 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
                     answer.answer_text,
                 )
             elif answer.question.question_type == 'true_false':
-                display_answer = 'Stimmt' if answer.answer_text == 'True' else 'Stimmt nicht'
+                display_answer = answer.get_display_answer()
 
             return {
                 'question_id': answer.question_id,
@@ -1466,6 +1473,9 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
         snapshot.pop('question', None)
         snapshot.pop('answer_options', None)
         snapshot.pop('answer_duration_seconds', None)
+        duration = action.get('custom_time_limit')
+        if type(duration) is int and duration > 0:
+            snapshot['answer_duration_seconds'] = duration
         snapshot.pop('completed_question_id', None)
         snapshot['prepared_question_id'] = requested_id
         snapshot['question_shell_prepared'] = True
@@ -1517,6 +1527,7 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
                 'snapshot': current_snapshot('quiz', self.room_code, hub_session_code),
             }
         snapshot.pop('prepared_question_id', None)
+        snapshot.pop('answer_duration_seconds', None)
         snapshot['question_shell_prepared'] = True
         runtime.state_revision += 1
         runtime.context_revision = runtime.state_revision
@@ -1756,7 +1767,7 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
         if question.question_type == 'multiple_choice':
             return dict(question.get_options()).get(str(answer_text).upper(), answer_text)
         if question.question_type == 'true_false':
-            return 'Stimmt' if str(answer_text) == 'True' else 'Stimmt nicht'
+            return TRUE_FALSE_LABELS.get(str(answer_text), answer_text)
         return answer_text
 
     @database_sync_to_async
@@ -1856,7 +1867,7 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
                 'question_number': self.public_question_number(session, hub_session_code),
             }
 
-        formatted_answer = question.get_formatted_correct_answer()
+        formatted_answer = question.get_display_correct_answer()
         raw_answer = question.correct_answer
         if question.get_effective_question_type() == 'short_answer' and question.get_short_answer_field_count() > 1:
             raw_answer = {
@@ -2084,6 +2095,7 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
             return {
                 'answer_id': answer.id,
                 'question_id': target_question.id,
+                'round_number': answer.round_number,
                 'is_correct': answer.is_correct,
                 'is_manual_override': is_manual_override,
                 'points_earned': answer.points_earned,
@@ -2106,13 +2118,8 @@ class QuizConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def mark_participant_active(self, participant_id):
-        try:
-            participant = QuizParticipant.objects.get(id=participant_id)
-            participant.is_active = True
-            participant.last_activity = timezone.now()
-            participant.save()
-        except QuizParticipant.DoesNotExist:
-            pass
+        participant = QuizParticipant.objects.filter(pk=participant_id).first()
+        return bool(participant and refresh_game_socket_presence(participant))
 
     @database_sync_to_async
     def get_final_scores(self):

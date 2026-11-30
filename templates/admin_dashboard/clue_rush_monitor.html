@@ -92,7 +92,7 @@
                     </button>
                 </div>
                 <div class="card-body">
-                    {% if not quiz.current_question %}
+                    {% if not display_question %}
                         <!-- Question Selection -->
                         <div id="questionSelection" data-host-question-selection>
                             <h6 class="mb-3">Select Next Question</h6>
@@ -147,16 +147,20 @@
                     {% else %}
                         <!-- Active Question Display -->
                         <div id="activeQuestion">
+                            {% if review_question %}
+                            <span class="badge bg-secondary" id="questionEndedStatus">Antwortphase beendet</span>
+                            {% endif %}
                             <div class="current-question-content">
-                                <div class="question-text">{{ quiz.current_question.question_text }}</div>
+                                <div class="question-text">{{ display_question.question_text }}</div>
+                                <p data-host-question-solution><strong>Richtige Lösung:</strong> {{ display_question.answer }}</p>
                                 
                                 <div class="clue-controls mb-3">
                                     <h6 class="mb-2">Hinweise</h6>
                                     <ul class="list-group" id="clueList">
-                                        {% for clue in quiz.current_question.clues.all %}
+                                        {% for clue in display_question.clues.all %}
                                         <li class="list-group-item d-flex justify-content-between align-items-center" data-clue-order="{{ forloop.counter }}">
                                             <div class="clue-text"><strong>#{{ forloop.counter }}</strong> {{ clue.clue_text }}</div>
-                                            {% if forloop.counter <= current_revealed_clue_count %}
+                                            {% if review_question or forloop.counter <= current_revealed_clue_count %}
                                             <span class="badge bg-success clue-status">Sent</span>
                                             {% else %}
                                             <span class="badge bg-secondary clue-status">Pending</span>
@@ -166,13 +170,15 @@
                                     </ul>
                                 </div>
                                 <div class="question-actions">
-                                    {% if question_runtime.question_phase == 'prompt_visible' %}
+                                    {% if review_question %}
+                                    <a class="btn btn-primary" id="backToQuestionOverviewBtn" href="?{% if hub_session %}hub_session={{ hub_session|urlencode }}&amp;{% endif %}overview=1">Zur Fragenübersicht zurück</a>
+                                    {% elif question_runtime.question_phase == 'prompt_visible' %}
                                     <button class="btn btn-primary" id="startCluesBtn" data-question-id="{{ quiz.current_question.id }}" disabled aria-disabled="true">
                                         <i data-lucide="play"></i>
                                         HINWEISE STARTEN
                                     </button>
                                     {% endif %}
-                                    {% if question_runtime.question_phase == 'answering_open' %}
+                                    {% if not review_question and question_runtime.question_phase == 'answering_open' %}
                                     <button class="btn btn-warning" id="endQuestionBtn">
                                         <i data-lucide="skip-forward"></i>
                                         End Question Early
@@ -882,6 +888,8 @@ document.addEventListener('DOMContentLoaded', function() {
             this.gameId = '{{ question_runtime.game_id|default:""|escapejs }}';
             this.currentQuestionId = '{{ quiz.current_question_id|default_if_none:""|escapejs }}';
             this.currentRound = Number('{{ quiz_session.current_question_number|default:0 }}');
+            this.responseQuestionId = Number('{{ response_question_id|default_if_none:""|escapejs }}') || null;
+            this.responseRound = {{ response_round_number|default:0 }};
             this.questionPhase = '{{ question_runtime.question_phase|default:""|escapejs }}';
             this.questionVisibleAt = '{{ question_runtime.question_visible_at|default:""|escapejs }}';
             this.presentationServerNow = '{{ question_runtime.server_now|default:""|escapejs }}';
@@ -901,28 +909,11 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }
 
-        getStorageKey() {
-            return `quiz_sent_${this.roomCode}_${this.hubSession || 'no-session'}_${this.runKey}`;
-        }
-        getSentSet() {
-            try {
-                const raw = localStorage.getItem(this.getStorageKey());
-                if (!raw) return new Set();
-                const arr = JSON.parse(raw);
-                return new Set(Array.isArray(arr) ? arr : []);
-            } catch (_) { return new Set(); }
-        }
-        saveSentSet(sentSet) {
-            try { localStorage.setItem(this.getStorageKey(), JSON.stringify([...sentSet])); } catch(_) {}
-        }
         isQuestionSent(qid) {
-            const sent = this.getSentSet();
-            return sent.has(String(qid));
+            return HostQuestionList.isPlayed(qid);
         }
         markQuestionSent(qid) {
-            const sent = this.getSentSet();
-            sent.add(String(qid));
-            this.saveSentSet(sent);
+            HostQuestionList.markPlayed(qid);
         }
         applySentStates() {
             document.querySelectorAll('.send-question-btn').forEach(btn => {
@@ -938,22 +929,11 @@ document.addEventListener('DOMContentLoaded', function() {
             btn.classList.remove('loading');
             btn.innerHTML = '<i data-lucide="send"></i> FRAGE SENDEN';
             btn.removeAttribute('title');
-            // Add "already sent" hint next to button if not already there
-            const wrapper = btn.closest('.d-flex');
-            if (wrapper && !wrapper.querySelector('.already-sent-hint')) {
-                const hint = document.createElement('span');
-                hint.className = 'already-sent-hint text-muted small';
-                hint.style.whiteSpace = 'nowrap';
-                hint.innerHTML = '<i data-lucide="check-circle" style="width:13px;height:13px;color:#6c757d;vertical-align:-2px;"></i> already sent';
-                wrapper.appendChild(hint);
-            }
             try { lucide.createIcons(); } catch(_) {}
             this.initializeLiveResponseState();
         }
         
-        // Reset all persisted and UI states for sent questions
         resetSentStates() {
-            try { localStorage.removeItem(this.getStorageKey()); } catch(_) {}
             document.querySelectorAll('.send-question-btn').forEach(btn => {
                 btn.disabled = false;
                 btn.classList.remove('loading');
@@ -1074,6 +1054,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 case 'question_started':
                     this.pendingQuestionAction = null;
                     window.unitTutorialNotice?.setFromPayload(data);
+                    this.responseQuestionId = Number(data.question?.id) || null;
+                    this.responseRound = Number(data.question?.round_number ?? this.responseRound);
                     this.resetLiveResponseStateForQuestion();
                     console.log('Question started');
                     if (data.question?.id) {
@@ -1100,7 +1082,9 @@ document.addEventListener('DOMContentLoaded', function() {
                     console.log('Question ended:', data.message);
                     this.stopQuizTimer();
                     this.setQuizTimer(0);
-                    location.reload();
+                    const url = new URL(location.href);
+                    url.searchParams.delete('overview');
+                    location.replace(url);
                     break;
                 case 'clue_started':
                     this.markClueSent(data.clue);
@@ -1113,7 +1097,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 case 'quiz_ended':
                     window.unitTutorialNotice?.hide();
                     console.log('Quiz ended:', data.message);
-                    // Clear persisted sent state so a new session starts fresh
                     this.resetSentStates();
                     window.hostEndState?.apply({ message: data.message, event: data });
                     break;
@@ -1237,7 +1220,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                     // Ask for confirmation if question was already sent
                     if (this.isQuestionSent(questionId)) {
-                        if (!confirm('This question has already been sent. Do you want to send it again?')) {
+                        if (!confirm('Diese Frage wurde bereits gespielt. Erneut ausw?hlen?')) {
                             return;
                         }
                     }
@@ -1301,7 +1284,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.websocket.send(JSON.stringify({
                     type: 'admin_end_quiz'
                 }));
-                // Immediately reset UI/local state on admin action
                 this.resetSentStates();
             }
         }
@@ -1541,6 +1523,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             this.liveResponseState.clear();
             (this.initialLiveResponses || []).forEach((response) => {
+                if (!HostResponseList.matchesRound(response, this.responseQuestionId, this.responseRound)) return;
                 const key = this.getLiveResponseKey(response);
                 if (!key) return;
                 this.liveResponseState.set(key, response);
@@ -1611,6 +1594,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         
         addLiveResponse(response) {
+            if (!HostResponseList.matchesRound(response, this.responseQuestionId, this.responseRound)) return;
             if (!(this.liveResponseState instanceof Map)) {
                 this.liveResponseState = new Map();
             }
@@ -1723,7 +1707,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         applyCorrectedAnswer(data) {
             const response = data?.response;
-            if (!response) return;
+            if (!HostResponseList.matchesRound(response, this.responseQuestionId, this.responseRound)) return;
             this.addLiveResponse(response);
             if (data.participant_id && typeof data.total_score === 'number') {
                 this.updateParticipantScore(data.participant_id, data.total_score);
@@ -1754,9 +1738,6 @@ document.addEventListener('DOMContentLoaded', function() {
                     throw new Error(data.error || 'Unable to mark this answer as correct.');
                 }
                 this.addLiveResponse(data);
-                if (data.participant_id && typeof data.total_score === 'number') {
-                    this.updateParticipantScore(data.participant_id, data.total_score);
-                }
             } catch (error) {
                 alert(error.message || 'Unable to mark this answer as correct.');
             } finally {

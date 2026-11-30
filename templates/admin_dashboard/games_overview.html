@@ -737,10 +737,7 @@ const qbPopulate = {
         document.getElementById('qbwwm-id').value = q.id;
         document.getElementById('qbwwm-text').value = q.question_text || '';
         document.getElementById('qbwwm-time').value = q.round_time_limit || 30;
-        document.getElementById('qbwwm-answers').value = (q.answers || []).map(answer => {
-            const aliases = Array.isArray(answer.aliases) && answer.aliases.length ? ` | ${answer.aliases.join('; ')}` : '';
-            return `${answer.canonical_text || ''}${aliases}`;
-        }).join('\n');
+        document.getElementById('qbwwm-answers').value = (q.answers || []).map(answer => answer.canonical_text || '').join('\n');
     },
 };
 
@@ -868,13 +865,9 @@ const qbCollect = {
         };
     },
     wer_weiss_mehr() {
-        const answers = document.getElementById('qbwwm-answers').value.split('\n').map(line => {
-            const [canonical, aliasText] = line.split('|');
-            return {
-                canonical_text: (canonical || '').trim(),
-                aliases: aliasText ? aliasText.split(';').map(alias => alias.trim()).filter(Boolean) : [],
-            };
-        }).filter(answer => answer.canonical_text);
+        const answers = document.getElementById('qbwwm-answers').value
+            .split('\n').map(line => line.trim()).filter(Boolean)
+            .map(canonical_text => ({canonical_text}));
         return {
             question_id: document.getElementById('qbwwm-id').value,
             question_text: document.getElementById('qbwwm-text').value.trim(),
@@ -1123,7 +1116,7 @@ function qbAddClueRow(container, text = '', order = '', duration = 10) {
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Korrekte Antworten</label>
-                        <textarea class="form-control" id="qbwwm-answers" rows="8" placeholder="Antwort | Alias 1; Alias 2"></textarea>
+                        <textarea class="form-control" id="qbwwm-answers" rows="8" placeholder="Eine richtige Antwort pro Zeile"></textarea>
                     </div>
                 </div>
 

@@ -23,6 +23,7 @@
         if(!this.box||!this.duel)return;
         const s=this.duel;
         if(s.target){for(const side of ['a','b']){const point=s.answers?.[side];if(point){this.line({...point,formatted_distance:`${s.distances[side].toFixed(2)} km`},s.target);this.marker(point,side==='a'?'#2867d2':'#9b48c1',this.names[side],side);}}this.marker(s.target,'#d33539','Ziel','target');}
+        else if(role==='host'&&s.host_solution)this.marker(s.host_solution,'#d33539','Ziel','target');
         else if(role==='participant'&&(s.own_answer||this.inputDraft))this.marker(s.own_answer||this.inputDraft,'#2867d2',null,'own');
       }
     }
@@ -53,7 +54,7 @@
     el('question').textContent=s?.question||'';el('question-number').textContent=s?`Frage ${s.question_index+1} von ${s.question_count}`:'';el('hint').textContent=s?.hint||'';
     serverAt=Date.parse(s?.server_now);receivedAt=performance.now();deadline=phase==='answering'?Date.parse(s.deadline):null;
     if(map&&s?.map_type&&phase!=='prepared'){
-      const fingerprint=JSON.stringify([identity,s.map_type,s.can_answer,s.own_answer,localDraft||s.draft,s.target,s.answers,s.distances]);
+      const fingerprint=JSON.stringify([identity,s.map_type,s.can_answer,s.own_answer,localDraft||s.draft,s.target,s.host_solution,s.answers,s.distances]);
       if(fingerprint!==mapKey){mapKey=fingerprint;map.duel=s;map.names=data.names;map.inputDraft=localDraft||s.draft;
         map.update({question:{map_type:s.map_type},current_round_id:identity,phase:s.target?'reveal':'answering',can_answer:s.can_answer},{spectator:role!=='participant'});
         if(s.target)el('map').classList.add('revealing');}
@@ -80,6 +81,7 @@
     }
     if(s?.resolution_reason)el('error').textContent=messages[s.resolution_reason]||s.resolution_reason;
     if(role==='host'){
+      if(key==='blackjack')el('host-solution').textContent=s?.host_solution!=null?`Richtige Lösung: ${s.host_solution}`:'';
       if(!el('question-select').dataset.loaded){for(const q of data.questions||[]){const option=document.createElement('option');option.value=q.id;option.textContent=q.question_text;el('question-select').append(option);}el('question-select').dataset.loaded='true';}
       const prepare=data.match_status==='in_progress'&&(!s||phase==='completed');show('prepare',prepare);show('question-select',prepare);
       for(const action of ['start','reveal','show_answers','show_solution','evaluate','next','complete']){show(action,({start:'prepared',reveal:'awaiting_reveal',show_answers:'awaiting_reveal',show_solution:'show_answers',evaluate:'show_solution',next:'question_result',complete:'show_result'})[action]===phase);if(el(action))el(action).disabled=busy;}

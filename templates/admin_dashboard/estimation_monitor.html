@@ -184,7 +184,7 @@
                                 <div class="question-actions d-flex flex-wrap gap-2 align-items-end">
                                     <div>
                                         <label for="preparedQuestionTime" class="form-label small text-muted mb-1">Zeit in Sek.</label>
-                                        <input type="number" id="preparedQuestionTime" class="form-control form-control-sm question-time-input" min="5" step="1" value="{{ default_question_time_limit }}">
+                                        <input type="number" id="preparedQuestionTime" class="form-control form-control-sm question-time-input" min="5" step="1" value="{{ question_runtime.answer_duration_seconds|default:default_question_time_limit }}">
                                     </div>
                                     <button type="button" class="btn btn-primary" id="sendPreparedQuestionBtn" data-question-id="{{ prepared_question.id }}">
                                         <i data-lucide="send"></i>
@@ -1093,28 +1093,11 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }
 
-                getStorageKey() {
-            return `quiz_sent_${this.roomCode}`;
-        }
-        getSentSet() {
-            try {
-                const raw = localStorage.getItem(this.getStorageKey());
-                if (!raw) return new Set();
-                const arr = JSON.parse(raw);
-                return new Set(Array.isArray(arr) ? arr : []);
-            } catch (_) { return new Set(); }
-        }
-        saveSentSet(sentSet) {
-            try { localStorage.setItem(this.getStorageKey(), JSON.stringify([...sentSet])); } catch(_) {}
-        }
         isQuestionSent(qid) {
-            const sent = this.getSentSet();
-            return sent.has(String(qid));
+            return HostQuestionList.isPlayed(qid);
         }
         markQuestionSent(qid) {
-            const sent = this.getSentSet();
-            sent.add(String(qid));
-            this.saveSentSet(sent);
+            HostQuestionList.markPlayed(qid);
         }
         applySentStates() {
             document.querySelectorAll('.send-question-btn').forEach(btn => {
@@ -1129,22 +1112,11 @@ document.addEventListener('DOMContentLoaded', function() {
             btn.classList.remove('loading');
             btn.innerHTML = '<i data-lucide="mouse-pointer-click"></i> FRAGE WÄHLEN';
             btn.removeAttribute('title');
-            // Add "already sent" hint next to button if not already there
-            const wrapper = btn.closest('.d-flex');
-            if (wrapper && !wrapper.querySelector('.already-sent-hint')) {
-                const hint = document.createElement('span');
-                hint.className = 'already-sent-hint text-muted small';
-                hint.style.whiteSpace = 'nowrap';
-                hint.innerHTML = '<i data-lucide="check-circle" style="width:13px;height:13px;color:#6c757d;vertical-align:-2px;"></i> already sent';
-                wrapper.appendChild(hint);
-            }
             try { lucide.createIcons(); } catch(_) {}
             this.initializeLiveResponseState();
         }
         
-        // Reset all persisted and UI states for sent questions
         resetSentStates() {
-            try { localStorage.removeItem(this.getStorageKey()); } catch(_) {}
             document.querySelectorAll('.send-question-btn').forEach(btn => {
                 btn.disabled = false;
                 btn.classList.remove('loading');
@@ -1289,7 +1261,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 case 'quiz_ended':
                     window.unitTutorialNotice?.hide();
                     console.log('Quiz ended:', data.message);
-                    // Clear persisted sent state so a new session starts fresh
                     this.resetSentStates();
                     window.hostEndState?.apply({ message: data.message, event: data });
                     break;
@@ -1558,7 +1529,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 this.websocket.send(JSON.stringify({
                     type: 'admin_end_quiz'
                 }));
-                // Immediately reset UI/local state on admin action
                 this.resetSentStates();
             }
         }
@@ -1620,10 +1590,12 @@ document.addEventListener('DOMContentLoaded', function() {
             if (!questionId || !Number.isFinite(this.stateRevision) || this.stateRevision < 0) return;
             if (!this.websocket || this.websocket.readyState !== WebSocket.OPEN) return;
             button?.classList.add('loading');
+            const duration = Number(button?.closest('[data-host-question-item]')?.querySelector('.question-time-input')?.value);
             this.websocket.send(JSON.stringify({
                 type: 'admin_prepare_question',
                 hub_session: this.getHubSession(),
                 ...this.hostActionContext(questionId),
+                custom_time_limit: Number.isSafeInteger(duration) && duration > 0 ? duration : undefined,
             }));
         }
 

@@ -6,6 +6,7 @@
 <p id="error" role="alert"></p><p id="phase" aria-live="polite">Verbinde …</p>
 <section id="waiting" hidden>{% include 'includes/_participant_start_waiting.html' with waiting_game_title='Estimation' %}</section>
 <section id="question-card" class="question-card qa-active-answer-card estimation-answer-card" hidden><h2 id="question" class="question-text"></h2><p id="timer"></p><p id="unit-label"></p>
+{% if role == 'host' %}<p id="host-solution"></p>{% endif %}
 {% if role == 'participant' %}<form id="answer-form"><label>Deine Schätzung <input id="estimate" inputmode="decimal" autocomplete="off" required></label><button id="commit">Einloggen</button></form><p id="own-status"></p>{% endif %}
 </section><section id="answers-card" hidden><h2>Abgegebene Antworten</h2><p id="answers"></p></section>
 <section id="solution-card" hidden><h2>Richtige Lösung</h2><p id="solution"></p><p id="deviations"></p></section>

@@ -15,6 +15,7 @@ from .models import (
 
 class WerWeissMehrAnswerInline(admin.TabularInline):
     model = WerWeissMehrAnswerOption
+    exclude = ('aliases',)
     extra = 1
 
 

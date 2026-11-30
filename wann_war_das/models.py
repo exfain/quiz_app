@@ -485,6 +485,10 @@ class WannWarDasGame(SyncBase):
             'question_state': state['question_state'], 'question_number': state['question_number'],
             'current_round_id': round_number, 'response_count': len(current_answers),
             'scorebox': self.build_scorebox(session_code, for_host=False)}
+        if for_host:
+            state['played_question_ids'] = [
+                entry.get('question_id') for entry in self.question_rounds
+            ] if not mismatch else []
         return attach_snapshot_metadata(state, game_key='wann_war_das', room_code=self.room_code, session_code=session_code)
 
     def build_scorebox(self, session_code=None, *, for_host=False):

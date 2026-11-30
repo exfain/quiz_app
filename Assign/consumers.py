@@ -47,7 +47,10 @@ from games_hub.authoritative_state import (
     reset_question_flow,
     reveal_question_content,
 )
-from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
+from games_hub.lobby_return_flow import (
+    ensure_session_players_ready_for_game_start_for_room,
+    refresh_game_socket_presence,
+)
 from games_hub.models import GameRuntimeState, HubGameStep
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime,
@@ -803,7 +806,8 @@ class AssignConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
         participant = await self.get_participant_by_name(participant_name, hub_session)
         
         if participant:
-            await self.mark_participant_active(participant['id'])
+            if not await self.mark_participant_active(participant['id']):
+                return
             # Verbundene Teilnehmer-Channel tracken
             # Channel → Name-Mapping für Live-Responses
             
@@ -2226,18 +2230,12 @@ class AssignConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def mark_participant_active(self, participant_id):
-        try:
-            participant = AssignParticipant.objects.get(id=participant_id)
-            participant.is_active = True
-            participant.last_activity = timezone.now()
-            participant.save()
-            enroll_participant_in_active_round(
-                participant.id,
-                participant.hub_session_code,
-            )
-        except AssignParticipant.DoesNotExist:
-            pass
-    
+        participant = AssignParticipant.objects.filter(pk=participant_id).first()
+        if not participant or not refresh_game_socket_presence(participant):
+            return False
+        enroll_participant_in_active_round(participant.pk, participant.hub_session_code)
+        return True
+
     async def get_active_participant_count(self):
         statuses = await self.get_round_status(
             await self.get_current_round_index_by_room(),

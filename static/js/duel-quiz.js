@@ -94,7 +94,8 @@
       const prepare = data.match_status === 'in_progress' && (!s || phase === 'completed');
       show('prepare', prepare); show('question-select', prepare);
       for (const [action, source] of Object.entries({start: 'prepared', show_answers: 'awaiting_reveal', show_solution: 'show_answers', show_result: 'show_solution', complete: 'show_result'})) show(action, source === phase);
-      show('judgment', phase === 'awaiting_decision'); if (s?.host_solution) el('host-solution').textContent = `Lösung (nur Host): ${s.host_solution}`;
+      show('judgment', phase === 'awaiting_decision');
+      el('host-solution').textContent = s?.host_solution ? `Richtige Lösung: ${s.host_solution}` : '';
     }
     show('return', phase === 'completed' && data.match_status === 'completed');
     tick();

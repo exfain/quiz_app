@@ -162,15 +162,16 @@
         }
     };
 
-    const renderTable = (payload) => {
+    const renderTable = (payload, showWeight) => {
         const rows = payload.rows || [];
         const rankingMode = payload.scoring_mode === 'ranking';
-        const header = rankingMode
-            ? '<th class="results-col-player">Teilnehmer</th><th class="is-number results-col-game-points">Punkte im Spiel</th><th class="is-number results-col-rank">Rang</th><th class="is-number results-col-factor">Faktor</th><th class="is-number results-col-overall">Punkte fuers Gesamtkonto</th>'
-            : '<th class="results-col-player">Teilnehmer</th><th class="is-number results-col-rank">Rang</th><th class="is-number results-col-game-points">Punkte im Spiel</th><th class="is-number results-col-factor">Faktor</th><th class="is-number results-col-overall">Punkte fuers Gesamtkonto</th>';
-        const columns = rankingMode
-            ? ['player', 'game-points', 'rank', 'factor', 'overall']
-            : ['player', 'rank', 'game-points', 'factor', 'overall'];
+        const labels = {player: 'Teilnehmer', rank: 'Rang', 'game-points': 'Punkte im Spiel',
+            factor: 'Faktor', overall: 'Punkte fuers Gesamtkonto'};
+        const scoreColumns = rankingMode ? ['game-points', 'rank'] : ['rank', 'game-points'];
+        const columns = ['player', ...scoreColumns, ...(showWeight ? ['factor'] : []), 'overall'];
+        const header = columns.map(column =>
+            `<th class="${column === 'player' ? '' : 'is-number '}results-col-${column}">${labels[column]}</th>`
+        ).join('');
         const body = rows.map((row) => {
             const currentClass = row.is_current_participant ? ' class="is-current-player"' : '';
             const rankingCells = rankingMode
@@ -179,7 +180,7 @@
             return `<tr${currentClass}>
                 <td class="results-col-player">${htmlEscape(row.participant)}</td>
                 ${rankingCells}
-                <td class="is-number results-col-factor">${htmlEscape(row.weight_display || payload.weight_display || '\u00d71.00')}</td>
+                ${showWeight ? `<td class="is-number results-col-factor">${htmlEscape(row.weight_display || payload.weight_display)}</td>` : ''}
                 <td class="is-number results-col-overall">${formatScore(row.overall_points)}</td>
             </tr>`;
         }).join('');
@@ -205,10 +206,11 @@
         }
 
         const game = payload.game || {};
+        const showWeight = Number(payload.weight ?? 1) !== 1;
         loading?.classList.add('d-none');
         content.classList.remove('d-none');
         if (element.dataset.gameKey === 'estimation') {
-            content.innerHTML = renderTable(payload);
+            content.innerHTML = renderTable(payload, showWeight);
             return;
         }
         content.innerHTML = `
@@ -218,9 +220,9 @@
                 <span>${htmlEscape(game.type || '')}</span>
                 <span>Spiel ${htmlEscape(game.game_number || '')}</span>
                 <span>${htmlEscape(payload.scoring_mode_label || '')}</span>
-                <span>Faktor ${htmlEscape(payload.weight_display || '\u00d71.00')}</span>
+                ${showWeight ? `<span>Faktor ${htmlEscape(payload.weight_display)}</span>` : ''}
             </div>
-            ${renderTable(payload)}
+            ${renderTable(payload, showWeight)}
         `;
     };
 

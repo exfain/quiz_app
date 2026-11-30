@@ -11,6 +11,7 @@ from decimal import Decimal, localcontext
 from django.db import connection, transaction
 from django.utils import timezone
 from games_hub.authoritative_state import _retry_sqlite_locked
+from games_hub.game_intro import intro_blocks_question_start
 from games_hub.models import HubParticipant
 from ..commands import ActorContext, CommandRejected, HandlerResult, execute_action
 from ..contracts import RoundOutcome, RoundResult
@@ -107,7 +108,7 @@ def start_round(*, instance_id, unit_id, actor, client_action_id):
         if state.phase != Phase.PREPARED or context.instance.match_status != "in_progress":
             return _reject("round_already_started")
         now = timezone.now()
-        if context.instance.hub_game_step.intro_ends_at and now < context.instance.hub_game_step.intro_ends_at:
+        if intro_blocks_question_start(context.instance.hub_game_step, at=now):
             return _reject("intro_not_finished")
         context.unit.status, context.unit.started_at = "active", now
         context.unit.full_clean(); context.unit.save(update_fields=["status", "started_at", "updated_at"])
@@ -305,8 +306,15 @@ def get_state(*, instance_id, unit_id, actor=None):
                     data["has_image"] = True
                 if instance.game_key == "wann_war_das":
                     data.update(tolerance=capture("wann_war_das", material, passed)["tolerance"], unit=material["unit"])
+            if host:
+                if instance.game_key == "who":
+                    person = material["people"][data["person"]["person_index"]]
+                    verdict = "lügt" if person["is_lying"] else "sagt die Wahrheit"
+                    data["host_solution"] = f'{person["name"]}: {verdict}'
+                else:
+                    data["host_solution"] = material["solution"]
             if state.phase == Phase.AWAITING_DECISION and host:
-                data.update(buzz_id=str(last.pk), host_solution=material["solution"])
+                data["buzz_id"] = str(last.pk)
                 if instance.game_key == "wann_war_das":
                     with localcontext() as ctx:
                         ctx.prec=1024

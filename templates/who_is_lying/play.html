@@ -137,7 +137,7 @@
                                                     aria-pressed="false"
                                                     {% if not question_answering_open %}disabled{% endif %}
                                                 >lügt</button>
-                                                <p id="personChoiceStatus" class="small mt-2" role="status" aria-live="polite"></p>
+                                                <p id="personChoiceStatus" class="small mt-2" role="status" aria-live="polite" hidden></p>
                                             </div>
                                         </div>
 
@@ -1295,7 +1295,7 @@
                     this.questionTimer = null;
                     this.serverClockOffsetMs = 0;
                     const choices = this.readJsonScript('whoPersonChoices', {});
-                    this.selectedPeople = new Set(choices.selected_people || []);
+                    this.selectedPeople = new Set((choices.selected_people || []).map(String));
                     this.personChoicesRevision = Number(choices.choices_revision ?? -1);
                     this.pendingPersonChoice = null;
                     this.choiceRequestSequence = 0;
@@ -1778,9 +1778,14 @@
                         return;
                     }
                     nameEl.textContent = current.name;
+                    const personChanged = accuseBtn.dataset.personId !== String(current.id);
+                    if (personChanged) {
+                        accuseBtn.dataset.personId = String(current.id);
+                        this.setChoiceStatus('');
+                    }
                     progressDefaultEl.textContent = `Person ${this.currentPersonPosition + 1}/${this.peopleSequence.length}`;
                     progressVhsEl.textContent = `${this.currentPersonPosition + 1} von ${this.peopleSequence.length}`;
-                    const isSelected = this.selectedPeople.has(current.id);
+                    const isSelected = this.selectedPeople.has(String(current.id));
                     accuseBtn.disabled = this.questionPhase !== 'answering_open' || this.hasAnswered
                         || this.questionHasEnded || !this.choicesReady || !!this.pendingPersonChoice
                         || this.websocket?.readyState !== WebSocket.OPEN;
@@ -1799,10 +1804,10 @@
                     this.websocket.send(JSON.stringify({
                         type: 'participant_update_person_choice', question_id: this.activeQuestionId,
                         question_started_at: this.activeQuestionStartedAt,
-                        person_id: current.id, selected: !this.selectedPeople.has(current.id),
+                        person_id: current.id, selected: !this.selectedPeople.has(String(current.id)),
                         choice_request_id: requestId,
                     }));
-                    this.setChoiceStatus('Wird gespeichert…');
+                    this.setChoiceStatus('');
                     this.showCurrentPerson();
                 }
 
@@ -1824,17 +1829,20 @@
                         || (!data.choice_request_id && revision <= this.personChoicesRevision)
                     )) return;
                     this.personChoicesRevision = revision;
-                    this.selectedPeople = new Set(data.selected_people);
+                    this.selectedPeople = new Set(data.selected_people.map(String));
                     this.pendingPersonChoice = null;
                     this.choicesReady = true;
                     if (data.answer_locked) this.hasAnswered = true;
-                    this.setChoiceStatus(data.accepted ? 'Gespeichert' : (data.message || ''));
+                    if (data.accepted) this.setChoiceStatus('');
                     this.showCurrentPerson();
                 }
 
                 setChoiceStatus(message) {
                     const status = document.getElementById('personChoiceStatus');
-                    if (status) status.textContent = message;
+                    if (status) {
+                        status.textContent = message;
+                        status.hidden = !message;
+                    }
                 }
 
                 startQuestionTimer(question) {
@@ -1907,7 +1915,7 @@
                 submitAnswer() {
                     if (this.hasAnswered || this.questionPhase !== 'answering_open') return;
                     
-                    const selectedLiars = Array.from(this.selectedPeople);
+                    const selectedLiars = Array.from(this.selectedPeople, Number);
                     const completedQuestionNumber = document.getElementById('completedQuestionNumber');
                     if (completedQuestionNumber) {
                         completedQuestionNumber.textContent = String(this.currentQuestionIndex || (this.scoreHistory.length + 1));
@@ -2403,7 +2411,7 @@
                         if (data.type === 'lobby_return_countdown_started') {
                             lobbyReturnController.startRecallCountdown(data);
                         } else if (data.type === 'players_recalled_to_lobby') {
-                            lobbyReturnController.returnToLobby({ markInactive: false });
+                            lobbyReturnController.applyRecall(data);
                         } else if (data.type === 'session_ended') {
                             console.log("[HubScript2] Session ended message received.");
                             const u = new URL(`/hub/lobby/${hubCode}/`, window.location.origin);

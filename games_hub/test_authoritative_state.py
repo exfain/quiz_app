@@ -1,8 +1,11 @@
+import json
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+from asgiref.sync import async_to_sync, sync_to_async
+from channels.generic.websocket import AsyncWebsocketConsumer
 from django.contrib.auth.models import User
 from django.db import OperationalError
 from django.contrib.staticfiles import finders
@@ -11,6 +14,7 @@ from django.utils import timezone
 
 from buzzer.models import BuzzerGame
 
+from .authoritative_consumer import AuthoritativeGameConsumerMixin
 from .authoritative_state import (
     QUESTION_PRESENTATION_DELAY_MS,
     _retry_sqlite_locked,
@@ -126,6 +130,31 @@ class AuthoritativeStateTests(TestCase):
         self.assertGreater(next_round['state_revision'], duplicate['state_revision'])
         runtime = GameRuntimeState.objects.get(game_step=self.step)
         self.assertEqual(runtime.context_revision, next_round['state_revision'])
+
+    def test_delayed_private_confirmation_does_not_change_the_current_round(self):
+        self.snapshot(round_id=1)
+        current = self.snapshot(round_id=2)
+
+        class Consumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
+            authoritative_game_key = 'buzzer'
+
+        consumer = Consumer()
+        consumer.room_code = self.game.room_code
+        consumer._authoritative_session = self.session.code
+        with (
+            patch('games_hub.authoritative_consumer.database_sync_to_async', sync_to_async),
+            patch.object(AsyncWebsocketConsumer, 'send', new_callable=AsyncMock) as send,
+        ):
+            async_to_sync(consumer.send)(text_data=json.dumps({
+                'type': 'answer_submitted', 'question_id': 10,
+                'round_number': 1, 'user_answer': 42,
+            }))
+
+        confirmation = json.loads(send.call_args.kwargs['text_data'])
+        self.assertEqual(confirmation['round_number'], 1)
+        self.assertEqual(confirmation['current_round_id'], '2')
+        self.assertEqual(confirmation['state_revision'], current['state_revision'])
+        self.assertEqual(GameRuntimeState.objects.get(game_step=self.step).current_round_id, '2')
 
     def test_snapshot_preserves_zero_as_a_valid_own_answer(self):
         initial = self.snapshot()
@@ -540,6 +569,26 @@ class QuestionPhaseStateTests(TestCase):
         self.assertTrue(opened.snapshot['answering_allowed'])
         self.assertTrue(opened.snapshot['timer_running'])
         self.assertTrue(self.participant_action(opened.snapshot).accepted)
+
+    def test_refresh_does_not_invalidate_an_already_open_answer_window(self):
+        presented = self.present(self.enable_manual_flow())
+        observe_snapshot(
+            'buzzer', self.game.room_code,
+            {'type': 'question_started', 'phase': 'question_active', 'question': {'id': 10}},
+            self.session.code,
+        )
+        revealed = self.reveal(current_snapshot('buzzer', self.game.room_code, self.session.code))
+        opened = self.open(revealed.snapshot)
+        refresh = observe_snapshot(
+            'buzzer', self.game.room_code,
+            {'type': 'question_started', 'phase': 'question_active', 'question': {'id': 10}},
+            self.session.code,
+        )
+
+        self.assertGreaterEqual(refresh['state_revision'], opened.snapshot['state_revision'])
+        self.assertEqual(refresh['answering_deadline_at'], opened.snapshot['answering_deadline_at'])
+        self.assertEqual(self.participant_action(opened.snapshot).code, 'accepted')
+        self.assertEqual(self.participant_action(revealed.snapshot).code, 'stale_action')
 
     def test_duplicate_open_answering_never_extends_deadline(self):
         presented = self.present(self.enable_manual_flow())

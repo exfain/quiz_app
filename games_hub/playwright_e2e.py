@@ -38,6 +38,40 @@ def desktop_host_phase_widths(phase):
     }""")
 
 
+def install_browser_modal_test_stub(context):
+    """Exercise modal controls when the external Bootstrap script is unavailable."""
+    context.add_init_script("""(() => {
+        const instances = new WeakMap();
+        window.bootstrap = window.bootstrap || {};
+        window.bootstrap.Modal = class {
+            constructor(el) { this.el = el; }
+            show() {
+                this.el.style.display = 'block';
+                this.el.classList.add('show');
+                this.el.removeAttribute('aria-hidden');
+            }
+            hide() {
+                this.el.style.display = 'none';
+                this.el.classList.remove('show');
+                this.el.setAttribute('aria-hidden', 'true');
+                this.el.dispatchEvent(new Event('hidden.bs.modal'));
+            }
+            static getOrCreateInstance(el) {
+                if (!instances.has(el)) instances.set(el, new this(el));
+                return instances.get(el);
+            }
+            static getInstance(el) { return instances.get(el) || null; }
+        };
+        document.addEventListener('DOMContentLoaded', () => {
+            document.querySelectorAll('.modal:not(.show)').forEach(el => el.style.display = 'none');
+            const style = document.createElement('style');
+            style.textContent = '.modal.show {position:fixed;inset:0;z-index:2500;background:#0008}'
+                + '.modal.show .modal-dialog {background:white;margin:8vh auto;max-width:700px}';
+            document.head.append(style);
+        }, {once:true});
+    })();""")
+
+
 def install_browser_test_stubs(context):
     """Provide local browser globals normally loaded from CDN UI libraries."""
     context.add_init_script(

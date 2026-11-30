@@ -11,6 +11,18 @@
     unit_not_finished:'Schließe zuerst die aktuelle Präsentation ab.',stale_unit:'Der Rundenstand hat sich geändert.',
     action_id_conflict:'Diese Aktionskennung wurde mit anderem Inhalt verwendet.'};
   function text(parent,tag,value,cls){const node=document.createElement(tag);node.textContent=value;if(cls)node.className=cls;parent.append(node);return node;}
+  function renderSolution(container,state,solution){
+    container.replaceChildren();
+    if(!solution)return;
+    if(key==='assign')for(const left of state.left){
+      const right=state.right.find(item=>item.id===solution[String(left.id)]);
+      if(right)text(container,'p',`${left.text} → ${right.text}`);
+    }
+    if(key==='sorting_ladder'){
+      const list=text(container,'ol','');
+      for(const id of solution)text(list,'li',state.items.find(item=>item.id===id).text);
+    }
+  }
   function options(id,rows){const select=el(id);if(!select)return;const old=select.value;select.replaceChildren();for(const row of rows){const o=document.createElement('option');o.value=row.id;o.textContent=row.text;select.append(o);}if(rows.some(r=>String(r.id)===old))select.value=old;}
   function selection(value){client.command(current?.unit_api,{action:'record',expected_turn:current.unit.turn,selection:value});}
   function render(data,busy){
@@ -43,10 +55,12 @@
       }
     }
     const revealed=['show_result','completed','resolution_revealed'].includes(phase);show('result-card',revealed);
-    el('solution').replaceChildren();el('result').textContent='';
+    renderSolution(el('solution'),s,s?.solution);el('result').textContent='';
+    if(role==='host'){
+      show('host-solution-card',!!s?.host_solution&&!revealed);
+      renderSolution(el('host-solution'),s,s?.host_solution);
+    }
     if(revealed){
-      if(key==='assign')for(const left of s.left)text(el('solution'),'p',`${left.text} → ${s.right.find(r=>r.id===s.solution[String(left.id)]).text}`);
-      if(key==='sorting_ladder'){const list=text(el('solution'),'ol','');for(const id of s.solution)text(list,'li',s.items.find(x=>x.id===id).text);}
       if(s.points)el('result').textContent=['draw','no_winner'].includes(s.round_outcome)?`Kein Rundensieger. Punkte: ${s.points.a} / ${s.points.b}.`:`${s.round_outcome==='party_a_wins'?data.names.a:data.names.b} gewinnt die Runde. Punkte: ${s.points.a} / ${s.points.b}.`;
     }
     if(s?.resolution_reason==='solved_task_policy_unresolved')el('error').textContent=messages.solved_task_policy_unresolved;

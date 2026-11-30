@@ -261,6 +261,13 @@ def _answers(question: QuestionContext, instance: DuelGameInstance, state=None) 
     return values.get(instance.participant_a_id), values.get(instance.participant_b_id)
 
 
+def _format_number(question: QuestionContext, value: Decimal) -> dict[str, str]:
+    _, symbol = EstimationQuestion.get_unit_presentation(question.unit)
+    text = _text(parse_estimate(value))
+    formatted = f"{symbol}{text}" if question.unit in ("dollars", "euros", "EUR") else f"{text} {symbol}".strip()
+    return {"value": text, "formatted": formatted}
+
+
 def _project_estimation(
     *, reveal: RevealContext, answer_a: Decimal | None, answer_b: Decimal | None,
     own_side: str | None = None,
@@ -277,11 +284,7 @@ def _project_estimation(
     question = reveal.question
     label, symbol = EstimationQuestion.get_unit_presentation(question.unit)
     def number(value):
-        if value is None:
-            return None
-        text = _text(parse_estimate(value))
-        formatted = f"{symbol}{text}" if question.unit in ("dollars", "euros", "EUR") else f"{text} {symbol}".strip()
-        return {"value": text, "formatted": formatted}
+        return None if value is None else _format_number(question, value)
     data = {
         "instance_id": str(question.instance_id), "unit_id": question.unit_id,
         "question_id": question.question_id, "phase": reveal.phase.value,
@@ -413,6 +416,8 @@ def get_estimation_state(
                 EstimationPhase.SHOW_SOLUTION: RevealPhase.SOLUTION,
                 EstimationPhase.SHOW_RESULT: RevealPhase.RESULT, EstimationPhase.COMPLETED: RevealPhase.RESULT}.get(state.phase, RevealPhase.QUESTION)
             data = _project_estimation(reveal=RevealContext(question, format_phase), answer_a=a, answer_b=b, own_side=own_side)
+            if actor is not None and actor.actor_type == ReceiptActorType.HOST:
+                data["host_solution"] = _format_number(question, question.target)["formatted"]
             data["state_revision"] = instance.state_revision
             now = timezone.now()
             expired = state.deadline is not None and now >= state.deadline

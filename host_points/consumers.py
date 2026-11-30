@@ -7,7 +7,10 @@ from django.utils import timezone
 from games_hub.active_game_guard import resolve_session_game_activation_for_room
 from games_hub.authoritative_consumer import AuthoritativeGameConsumerMixin
 from games_hub.authoritative_state import validate_and_reserve_action
-from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
+from games_hub.lobby_return_flow import (
+    ensure_session_players_ready_for_game_start_for_room,
+    refresh_game_socket_presence,
+)
 from games_hub.models import HubGameStep
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime,
@@ -274,8 +277,7 @@ class HostPointsConsumer(ManualGameConsumerMixin, AuthoritativeGameConsumerMixin
         if game.status == 'active' and participant.hub_session_code == game.active_hub_session_code:
             eligible = not participant.hub_session_code or game._get_relevant_step(participant.hub_session_code).participant_snapshots.filter(participant__nickname=name, active_player=True, included_in_scoring=True).exists()
             if eligible and not participant.is_active:
-                participant.is_active = True
-                participant.save(update_fields=['is_active', 'updated_at'])
+                refresh_game_socket_presence(participant, activity_field='updated_at')
         return participant
 
     @database_sync_to_async

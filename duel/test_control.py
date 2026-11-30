@@ -84,7 +84,7 @@ class BidRulesTests(ControlFixture):
 
     def test_fresh_worker_recovers_expired_answer_phase_and_restart_is_idempotent(self):
         self.prepare(); clock = timezone.now()-timedelta(minutes=3)
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=clock-timedelta(seconds=1))
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=clock-timedelta(seconds=5))
         with patch('django.utils.timezone.now', return_value=clock): self.assertEqual(self.post({'action': 'start'}).status_code, 200)
         with patch('django.utils.timezone.now', return_value=clock+timedelta(seconds=1)): self.bid(0, 2); self.bid(1, 1)
         with worker_environment() as (command, options):

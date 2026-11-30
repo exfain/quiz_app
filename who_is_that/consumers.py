@@ -14,7 +14,10 @@ from games_hub.authoritative_state import (
     question_content_is_visible,
     reset_question_flow,
 )
-from games_hub.lobby_return_flow import ensure_session_players_ready_for_game_start_for_room
+from games_hub.lobby_return_flow import (
+    ensure_session_players_ready_for_game_start_for_room,
+    refresh_game_socket_presence,
+)
 from games_hub.models import GameRuntimeState, HubGameStep
 from games_hub.tutorial_runtime import (
     activate_tutorial_runtime,
@@ -270,6 +273,7 @@ class WhoThatConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
             await self.send_question_phase_rejection(decision, question.id)
             return
         question_number = await self.get_current_question_number(quiz.id)
+        round_number = await database_sync_to_async(self.current_round_number)()
         lifecycle = self.question_lifecycle_fields(decision.snapshot)
 
         # Announce only safe metadata. Clients request the full state at the
@@ -283,6 +287,7 @@ class WhoThatConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
                     'points': 0 if is_tutorial_round else 1,
                     'is_tutorial_round': is_tutorial_round,
                     'question_number': question_number,
+                    'round_number': round_number,
                     'time_limit': effective_time_limit,
                 },
                 **lifecycle,
@@ -395,6 +400,7 @@ class WhoThatConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
                         'answer_id': answer['answer_id'],
                         'game_id': answer['game_id'],
                         'question_id': answer['question_id'],
+                        'round_number': answer['round_number'],
                         'participant_id': answer['participant_id'],
                         'participant_name': participant_name,
                         'hub_session_code': answer['hub_session_code'],
@@ -437,7 +443,8 @@ class WhoThatConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
         participant = await self.get_participant_by_name(participant_name, hub_session)
 
         if participant:
-            await self.mark_participant_active(participant['id'])
+            if not await self.mark_participant_active(participant['id']):
+                return
 
             # Broadcast to admin
             await self.channel_layer.group_send(
@@ -1055,13 +1062,8 @@ class WhoThatConsumer(AuthoritativeGameConsumerMixin, AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def mark_participant_active(self, participant_id):
-        try:
-            participant = WhoThatParticipant.objects.get(id=participant_id)
-            participant.is_active = True
-            participant.last_activity = timezone.now()
-            participant.save()
-        except WhoThatParticipant.DoesNotExist:
-            pass
+        participant = WhoThatParticipant.objects.filter(pk=participant_id).first()
+        return bool(participant and refresh_game_socket_presence(participant))
 
     @database_sync_to_async
     def get_final_scores(self):

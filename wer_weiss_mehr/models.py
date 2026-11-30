@@ -11,7 +11,7 @@ from games_website.models import SyncBase
 
 
 def normalize_answer_text(value):
-    """Controlled normalization for exact free-text matching and aliases."""
+    """Controlled normalization for free-text matching."""
     text = str(value or '').strip().lower()
     text = (
         text
@@ -176,19 +176,10 @@ class WerWeissMehrQuestion(SyncBase):
                 answer.save(update_fields=['sort_order'])
 
     def match_answer(self, answer_text, *, threshold=100):
-        from games_hub.text_matching import similarity
-        candidates = []
-        for answer in self.answers.all():
-            aliases = answer.aliases if isinstance(answer.aliases, list) else []
-            score = max(similarity(answer_text, text, normalizer=normalize_answer_text)
-                        for text in [answer.canonical_text, *aliases])
-            if score >= threshold:
-                candidates.append((score, answer))
-        if not candidates:
-            return None, False
-        best_score = max(score for score, _ in candidates)
-        best = [answer for score, answer in candidates if abs(score - best_score) < 1e-9]
-        return (best[0], False) if len(best) == 1 else (None, True)
+        from games_hub.text_matching import best_match
+
+        options = ((answer, (answer.canonical_text,)) for answer in self.answers.all())
+        return best_match(answer_text, options, threshold=threshold, normalizer=normalize_answer_text)
 
     def find_matching_answer(self, answer_text, *, threshold=100):
         return self.match_answer(answer_text, threshold=threshold)[0]
@@ -198,7 +189,7 @@ class WerWeissMehrAnswerOption(SyncBase):
     question = models.ForeignKey(WerWeissMehrQuestion, on_delete=models.CASCADE, related_name='answers')
     canonical_text = models.CharField(max_length=255)
     normalized_text = models.CharField(max_length=255, db_index=True, blank=True)
-    aliases = models.JSONField(default=list, blank=True)
+    aliases = models.JSONField(default=list, blank=True)  # Legacy data for existing backups.
     sort_order = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -208,8 +199,6 @@ class WerWeissMehrAnswerOption(SyncBase):
 
     def save(self, *args, **kwargs):
         self.normalized_text = normalize_answer_text(self.canonical_text)
-        if not isinstance(self.aliases, list):
-            self.aliases = []
         super().save(*args, **kwargs)
 
     def __str__(self):

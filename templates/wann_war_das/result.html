@@ -46,7 +46,7 @@ createHubLobbyReturnController({
     participantName: '{{ participant.name|escapejs }}',
     csrfToken: '{{ csrf_token }}',
     buttonId: 'returnToLobbyBtn',
-});
+}).connectHubRecallSocket();
 </script>
 {% endif %}
 {% include 'includes/accessibility_widget.html' with participant_options_menu=True %}

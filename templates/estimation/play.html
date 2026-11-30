@@ -2596,7 +2596,7 @@
                         if (data.type === 'lobby_return_countdown_started') {
                             lobbyReturnController.startRecallCountdown(data);
                         } else if (data.type === 'players_recalled_to_lobby') {
-                            lobbyReturnController.returnToLobby({ markInactive: false });
+                            lobbyReturnController.applyRecall(data);
                         } else if (data.type === 'session_ended') {
                             console.log("[HubScript2] Session ended message received.");
                             const u = new URL(`/hub/lobby/${hubCode}/`, window.location.origin);

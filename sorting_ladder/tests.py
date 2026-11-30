@@ -40,7 +40,6 @@ from .models import (
 from .runtime import (
     SORTING_LADDER_REVEAL_ANIMATION_MS,
     SORTING_LADDER_REVEAL_STAGGER_MS,
-    sorting_ladder_reveal_counts,
     sorting_ladder_reveal_ready_at,
     sorting_ladder_reveal_step_count,
 )
@@ -1033,7 +1032,8 @@ class SortingLadderRoundInteractionScopeTemplateTests(TestCase):
         self.assertIn('releasePointerCapture(pointerDrag.pointerId)', template_source)
         self.assertIn('transition: none;', template_source)
         self.assertIn('this.placeSortingItemAtPosition(drag.itemId, position);', template_source)
-        self.assertIn('this.placeSortingItemAtPosition(droppedId, position);', template_source)
+        self.assertIn('this.placeSortingItemAtPosition(droppedId, Number(target.dataset.position));', template_source)
+        self.assertIn('return this.getSortingDropTarget(clientX, clientY, hit);', template_source)
         self.assertIn("if (event.pointerType === 'mouse') return;", template_source)
 
     def test_cancelled_drag_releases_transient_item_selection(self):
@@ -1713,7 +1713,7 @@ class SortingLadderQuestionPhaseFlowTests(TransactionTestCase):
         ))
         self.assertIsNotNone(self._submit_correct_current_round())
 
-    def test_second_and_third_round_preserve_history_and_restart_prompt(self):
+    def test_second_and_third_round_keep_the_set_reveal_and_open_directly(self):
         _payload, presented = self._present(timezone.now() - timedelta(seconds=1))
         context = async_to_sync(self.consumer.get_current_round_context)()
         revealed = self._reveal(context, timezone.datetime.fromisoformat(presented.snapshot['question_visible_at']))
@@ -1727,38 +1727,27 @@ class SortingLadderQuestionPhaseFlowTests(TransactionTestCase):
         for expected_round in (2, 3):
             self.assertIsNotNone(self._submit_correct_current_round())
             current = current_snapshot('sorting_ladder', self.quiz.room_code, self.hub.code)
-            round_state, decision = async_to_sync(self.consumer.prepare_next_round_phase)(
-                self.quiz.id,
-                self._action(snapshot=current, round_number=expected_round - 1),
-            )
+            advance = async_to_sync(self.consumer.prepare_next_round_phase)
+            action = self._action(snapshot=current, round_number=expected_round - 1)
+            round_state, decision = advance(self.quiz.id, action)
             self.assertTrue(decision.accepted)
             self.assertEqual(round_state['round_number'], expected_round)
-            self.assertEqual(decision.snapshot['question_phase'], 'prompt_visible')
+            self.assertEqual(decision.snapshot['current_round_id'], str(expected_round))
+            self.assertEqual(decision.snapshot['question_phase'], 'answering_open')
+            self.assertEqual(decision.snapshot['content_revealed_at'], revealed.snapshot['content_revealed_at'])
+            self.assertEqual(decision.snapshot['question_presented_at'], presented.snapshot['question_presented_at'])
             session = SortingLadderSession.objects.get(quiz=self.quiz)
-            self.assertFalse(session.is_round_active)
-            self.assertIsNone(session.round_end_time)
-
-            context = async_to_sync(self.consumer.get_current_round_context)()
-            visible_at = timezone.datetime.fromisoformat(decision.snapshot['question_visible_at'])
-            revealed = self._reveal(context, visible_at)
-            counts = sorting_ladder_reveal_counts(
-                item_count=len(self.items),
-                round_number=expected_round,
+            self.assertTrue(session.is_round_active)
+            self.assertEqual(session.round_end_time - session.round_start_time, timedelta(seconds=30))
+            self.assertEqual(decision.snapshot['answering_deadline_at'], session.round_end_time.isoformat())
+            recovered = async_to_sync(self.consumer.get_rejoin_snapshot)(
+                self.participant.name, self.hub.code,
             )
-            self.assertEqual(counts, {
-                'label_count': 0,
-                'element_count': 0,
-                'fixed_count': 0,
-                'marker_group_count': 1,
-            })
-            ready_at = sorting_ladder_reveal_ready_at(
-                content_revealed_at=timezone.datetime.fromisoformat(
-                    revealed.snapshot['content_revealed_at']
-                ),
-                item_count=len(self.items),
-                round_number=expected_round,
-            )
-            self.assertTrue(self._open(context, ready_at).accepted)
+            self.assertEqual(recovered['answering_deadline_at'], decision.snapshot['answering_deadline_at'])
+            self.assertIsNone(advance(self.quiz.id, action)[0])
+            session.refresh_from_db()
+            self.assertEqual(session.current_round, expected_round)
+            self.assertEqual(session.round_end_time.isoformat(), decision.snapshot['answering_deadline_at'])
 
         self.assertEqual(
             RoundSubmission.objects.filter(participant=self.participant).count(),

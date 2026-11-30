@@ -239,19 +239,80 @@ class WhoThatBrowserRepairTests(ChannelsLiveServerTestCase):
 
 
 
+    def test_replayed_question_clears_correction_and_ignores_late_reply(self):
+        self.start()
+        answer = WhoThatAnswer.objects.create(
+            quiz=self.quiz, question=self.question, participant=self.participant,
+            user_answer='Grace Hopper', time_taken=1,
+        )
+        host = self.page('correction-host', host=True)
+        host.on('dialog', lambda dialog: dialog.accept())
+        host.goto(self.monitor_url())
+        with host.expect_response(lambda response: '/promote-answer-correct/' in response.url) as corrected:
+            host.click('#liveResponses .promote-correct-btn')
+        correction = corrected.value.json()
+        badge = host.locator('#liveResponses').get_by_text('manuell korrigiert')
+        badge.wait_for()
+
+        result = host.evaluate("""async correction => {
+            const monitor = window.adminGameMonitor;
+            monitor.stopResponsesPolling();
+            const originalFetch = window.fetch;
+            const text = () => document.querySelector('#liveResponses').textContent;
+            const marked = () => text().includes('manuell korrigiert');
+            try {
+                let finishPoll;
+                window.fetch = () => new Promise(resolve => { finishPoll = resolve; });
+                const poll = monitor.fetchResponses();
+                const nextRound = correction.round_number + 1;
+                monitor.handleWebSocketMessage({type: 'question_started',
+                    question: {id: correction.question_id, round_number: nextRound}});
+                const afterStart = marked();
+                monitor.addLiveResponse({...correction, answer_id: correction.answer_id + 1, round_number: nextRound,
+                    formatted_answer: 'Neue Antwort', is_manual_override: false});
+                finishPoll({json: async () => ({success: true, responses: [correction]})});
+                await poll;
+                window.fetch = async () => ({ok: true, json: async () => correction});
+                await monitor.promoteAnswerCorrect(correction.answer_id);
+                return [afterStart, marked(), text().includes('Neue Antwort')];
+            } finally {
+                window.fetch = originalFetch;
+            }
+        }""", correction)
+        self.assertEqual(result, [False, False, True])
+        answer.refresh_from_db()
+        self.assertTrue(answer.is_correct)
+        self.assertEqual(answer.points_earned, 1)
+        self.assertEqual(self.errors, [])
+
     def test_automatic_end_and_next_question(self):
         self.question.time_limit=8
         self.question.save(update_fields=['time_limit'])
         next_question=WhoThatQuestion.objects.create(created_by=self.admin,question_text='Next person',image=self.question.image.name,correct_answer='Next',time_limit=30)
         self.quiz.selected_questions.add(next_question)
-        self.start()
         host=self.page('auto-host',host=True)
         alice=self.page('auto-alice')
-        host.goto(self.monitor_url())
-        alice.goto(self.player_url('Alice'))
+        with host.expect_websocket(predicate=lambda ws: '/ws/who_that/' in ws.url) as connected:
+            host.goto(self.monitor_url())
+        with connected.value.expect_event(
+            'framereceived', predicate=lambda raw: json.loads(raw).get('type') == 'participant_joined',
+        ) as joined:
+            alice.goto(self.player_url('Alice'))
+        host.wait_for_function(
+            'revision => window.adminGameMonitor?.stateRevision >= revision',
+            arg=json.loads(joined.value)['state_revision'],
+        )
+        first_selector = f'.send-question-btn[data-question-id="{self.question.pk}"]'
+        host.click(first_selector)
+        host.click(first_selector)
         alice.wait_for_selector('#nameInput:not([disabled])',timeout=10000)
+        clock = host.locator('.host-question-phase [role="timer"]')
+        clock.wait_for()
+        self.assertRegex(clock.inner_text(), r'^00:0[1-8]$')
         alice.fill('#nameInput',self.question.correct_answer)
         host.wait_for_selector('#backToQuestionOverviewBtn',timeout=15000)
+        self.assertIn(self.question.correct_answer, host.inner_text('#activeQuestion'))
+        self.assertNotIn('1 point for a correct answer', host.inner_text('#activeQuestion'))
         answer=WhoThatAnswer.objects.filter(participant=self.participant,question=self.question).first()
         host.click('#backToQuestionOverviewBtn')
         selector='.send-question-btn[data-question-id="'+str(next_question.pk)+'"]'

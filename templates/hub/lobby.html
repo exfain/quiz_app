@@ -681,6 +681,13 @@
             const joinUrl = new URL(routes[step.game_key].join, window.location.origin);
             const playUrl = new URL(`${routes[step.game_key].play}${step.room_code}/${encodeURIComponent(nickname)}/`, window.location.origin);
             playUrl.searchParams.set('hub_session', code);
+            const issuedAt = step.intro?.server_now;
+            if (issuedAt) {
+              playUrl.searchParams.set('hub_game_entered_at', issuedAt);
+              joinUrl.searchParams.set('hub_game_entered_at', issuedAt);
+              joinUrl.searchParams.set('hub_session', code);
+              joinUrl.searchParams.set('room_code', step.room_code);
+            }
             appendGameStartIntroParams(playUrl, step);
 
             // Prepare join payload
@@ -701,7 +708,7 @@
                 for (let attempt = 0; attempt < 3; attempt++) {
                   response = await fetch(joinUrl.toString(), {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken, ...(step.game_key === 'target' ? {Authorization: 'Bearer '+rejoinTokenFor(nickname)} : {})},
+                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken, Authorization: 'Bearer '+rejoinTokenFor(nickname)},
                     body, credentials: 'same-origin',
                   });
                   if (response.status < 500) break;

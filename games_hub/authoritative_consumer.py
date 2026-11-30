@@ -5,6 +5,10 @@ import json
 from channels.db import database_sync_to_async
 
 from .host_permissions import authorize_game_host
+from .game_intro import (
+    INTRO_QUESTION_LOCK_MESSAGE, get_standard_game_step, serialize_game_intro,
+    standard_intro_blocks_question_start,
+)
 from .authoritative_state import (
     current_snapshot,
     disconnect_socket_connection,
@@ -43,11 +47,12 @@ class AuthoritativeGameConsumerMixin:
         if isinstance(data, dict):
             message_type = data.get('type')
             if str(message_type or '').startswith('admin_'):
+                session_code = data.get('hub_session') or data.get('hub_session_code')
                 authorization = await database_sync_to_async(authorize_game_host)(
                     self.scope.get('user'),
                     self.authoritative_game_key,
                     self._authoritative_room_code(),
-                    data.get('hub_session') or data.get('hub_session_code'),
+                    session_code,
                 )
                 if not authorization.allowed:
                     await self.send(text_data=json.dumps({
@@ -56,6 +61,17 @@ class AuthoritativeGameConsumerMixin:
                         'message': authorization.message,
                     }))
                     return
+                if message_type in {'admin_send_question', 'admin_start_question', 'admin_start_set', 'admin_start_round'}:
+                    if await database_sync_to_async(standard_intro_blocks_question_start)(
+                        self.authoritative_game_key, self._authoritative_room_code(),
+                        session_code or self._authoritative_session_code(),
+                    ):
+                        await self.send(text_data=json.dumps({
+                            'type': 'action_rejected',
+                            'code': 'intro_not_finished',
+                            'message': INTRO_QUESTION_LOCK_MESSAGE,
+                        }))
+                        return
             guarded_action = self._is_guarded_action(message_type, data)
             if not guarded_action:
                 self._capture_identity(data)
@@ -136,7 +152,8 @@ class AuthoritativeGameConsumerMixin:
             except (TypeError, json.JSONDecodeError):
                 payload = None
             if isinstance(payload, dict):
-                if self._is_state_payload(payload):
+                is_state = self._is_state_payload(payload)
+                if is_state:
                     standard = await database_sync_to_async(observe_snapshot)(
                         self.authoritative_game_key,
                         self._authoritative_room_code(),
@@ -183,6 +200,16 @@ class AuthoritativeGameConsumerMixin:
                         'remaining_answer_time',
                     }:
                         payload[field] = standard[field]
+                user = getattr(self, 'scope', {}).get('user')
+                if ((is_state or payload.get('type') == 'connection_established')
+                        and not payload.get('intro') and getattr(user, 'is_authenticated', False)
+                        and not self._authoritative_participant_name()):
+                    step = await database_sync_to_async(get_standard_game_step)(
+                        self.authoritative_game_key, self._authoritative_room_code(),
+                        session_id=standard.get('session_id'),
+                    )
+                    if step:
+                        payload['intro'] = serialize_game_intro(step)
                 text_data = json.dumps(payload)
         await super().send(text_data=text_data, bytes_data=bytes_data, close=close)
 
@@ -262,6 +289,9 @@ class AuthoritativeGameConsumerMixin:
     @staticmethod
     def _is_state_payload(payload):
         message_type = str(payload.get('type') or '')
+        # A private acknowledgement can arrive after the room has advanced.
+        if message_type == 'answer_submitted':
+            return False
         return bool(
             payload.get('question')
             or payload.get('game')
@@ -278,7 +308,6 @@ class AuthoritativeGameConsumerMixin:
                 'round_ended',
                 'quiz_started',
                 'quiz_ended',
-                'answer_submitted',
             }
         )
 

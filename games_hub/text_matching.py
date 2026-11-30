@@ -51,6 +51,20 @@ def matches(value, expected, *, threshold=100, normalizer=normalize):
     return similarity(value, expected, normalizer=normalizer) >= threshold
 
 
+def best_match(value, options, *, threshold=100, normalizer=normalize):
+    """Return the best option and whether equally good options need review."""
+    candidates = []
+    for option, spellings in options:
+        score = max(similarity(value, spelling, normalizer=normalizer) for spelling in spellings)
+        if score >= threshold:
+            candidates.append((score, option))
+    if not candidates:
+        return None, False
+    best_score = max(score for score, _ in candidates)
+    best = [option for score, option in candidates if abs(score - best_score) < 1e-9]
+    return (best[0], False) if len(best) == 1 else (None, True)
+
+
 def settings_locked(session):
     if session.ended_at:
         return True

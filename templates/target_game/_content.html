@@ -1,7 +1,9 @@
 <main class="{% if role != 'host' %}vhs-theme-shell {% endif %}duel-shell" id="target-game" data-api="{{ api_url }}" data-role="{{ role }}" data-code="{{ session.code }}" data-room="{{ room }}" data-started="{{ started|yesno:'true,false' }}"><header class="vhs-theme-header"><h1>Zielansage</h1><p id="team-name">{{ nickname|default:'' }}</p></header>{% csrf_token %}
 <p id="error" role="alert"></p><p id="phase" aria-live="polite">Verbinde …</p>
 <section id="waiting">{% include 'includes/_participant_start_waiting.html' with waiting_game_title='Zielansage' %}</section>
-<section id="question-card" class="question-card" hidden><h2 id="question"></h2><p id="timer"></p><p id="target-label"></p></section>
+<section id="question-card" class="question-card" hidden><h2 id="question"></h2><p id="timer"></p><p id="target-label"></p>
+{% if role == 'host' %}<div id="host-solutions" data-host-question-solution hidden><strong>Richtige Lösungen</strong><ul></ul></div>{% endif %}
+</section>
 {% if role == 'participant' %}<section id="nomination" hidden><h2>Bestimmt eine Person aus eurem Team.</h2><p>Die benannte Person geht außer Hörweite. Das übrige Team berät sich anschließend über die Zielzahl.</p><button id="ready">Bereit</button></section>
 <form id="goal-form" hidden><label>Wie viele richtige Antworten soll euer Teammitglied finden? <input id="goal" type="number" min="1" step="1" required></label><button id="commit-goal">Zielzahl einloggen</button></form>
 <form id="answer-form" hidden><label>Einzelne Antwort <input id="answer" maxlength="500" autocomplete="off" required></label><button id="commit-answer">Einloggen</button></form><p id="own-status"></p><ol id="own-answers"></ol>{% endif %}

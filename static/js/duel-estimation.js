@@ -10,6 +10,7 @@
   function render(data){
     if(data.instance_id!==root.dataset.instance||data.state_revision<revision)return;
     revision=data.state_revision;current=data;
+    window.HostQuestionIntro?.update(data.intro);
     const s=data.unit,phase=s?.phase||'waiting';root.dataset.phase=phase;el('names').textContent=`${data.names.a} gegen ${data.names.b}`;
     el('phase').textContent=({waiting:'Warte auf die erste Frage.',prepared:'Frage vorbereitet – warte auf den Host.',answering:'Antwortphase läuft.',awaiting_reveal:'Antwortphase geschlossen – warte auf die Freigabe.',show_answers:'Antworten aufgedeckt.',show_solution:'Lösung aufgedeckt.',show_result:'Ergebnis veröffentlicht.',completed:data.match_status==='completed'?'Match beendet.':'Runde abgeschlossen.'})[phase];
     show('waiting',phase==='waiting'||phase==='prepared');show('question-card',!!s&&phase!=='prepared');
@@ -27,6 +28,7 @@
     show('result-card',!!s?.points);if(s?.points)el('result').textContent=s.round_outcome==='no_winner'?'Keine gültige Abgabe: 0:0, kein Rundensieger.':s.round_outcome==='draw'?`Gleiche Abweichung: beide +1 Punkt.`:`${s.round_outcome==='party_a_wins'?data.names.a:data.names.b} gewinnt die Runde. Punkte: ${s.points.a} / ${s.points.b}`;
     const tally=data.match||s?.match;if(tally){const score=el('score');score.replaceChildren();['a','b'].forEach(side=>{const p=tally[`party_${side}`];const line=document.createElement('p');line.textContent=`${data.names[side]}: ${p.score} Punkte · ${p.round_wins} Rundensiege`;score.append(line);if(tally.target_score){const progress=document.createElement('progress');progress.max=tally.target_score;progress.value=Math.max(0,Math.min(tally.target_score,p.score));progress.setAttribute('aria-label',`${data.names[side]}: ${p.score} von ${tally.target_score}`);score.append(progress);}});if(tally.best_of){const label=document.createElement('p');label.textContent=`Best of ${tally.best_of}: ${tally.required_wins} Rundensiege zum Matchsieg.`;score.append(label);}if(tally.winner_id){const winner=tally.winner_id===tally.party_a.participant_id?data.names.a:data.names.b;el('result').textContent+=` Matchsieg: ${winner}.`;}}
     if(role==='host'){
+      el('host-solution').textContent=s?.host_solution?`Richtige Lösung: ${s.host_solution}`:'';
       const select=el('question-select');if(!select.dataset.loaded){(data.questions||[]).forEach(q=>{const o=document.createElement('option');o.value=q.id;o.textContent=q.question_text;select.append(o);});select.dataset.loaded='true';}
       const playable=data.match_status==='in_progress';show('prepare',playable&&(!s||phase==='completed'));show('question-select',playable&&(!s||phase==='completed'));
       ['start','show_answers','show_solution','show_result','complete'].forEach(action=>show(action,({start:'prepared',show_answers:'awaiting_reveal',show_solution:'show_answers',show_result:'show_solution',complete:'show_result'})[action]===phase));

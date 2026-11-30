@@ -56,7 +56,7 @@ class QuizFixture(TransactionTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.instance = DuelGameInstance.objects.get(hub_game_step=self.step)
         # Only fixture setup shortens the intro; browser acceptance plays it.
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=1))
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=timezone.now()-timedelta(seconds=5))
         self.unit = None
 
     def start_slot(self, client=None):
@@ -181,6 +181,14 @@ class QuickQuizDuelTests(QuizFixture):
 
     def test_two_independent_answers_reveal_in_order_and_book_once(self):
         self.start()
+        host = self.snapshot('host', self.host)['unit']
+        self.assertEqual(host['host_solution'], 'Stimmt')
+        self.assertEqual(
+            {option['key']: option['text'] for option in host['options']},
+            {'True': 'Stimmt', 'False': 'Stimmt Nicht'},
+        )
+        for role, client in [('participant', self.clients[0]), ('spectator', self.spectator)]:
+            self.assertNotIn('host_solution', self.snapshot(role, client)['unit'])
         key='first-answer'
         first=self.answer(0,'True',key);self.assertEqual(first.status_code,200,first.content)
         self.assertEqual(self.answer(1,'False').status_code,200)
@@ -196,7 +204,8 @@ class QuickQuizDuelTests(QuizFixture):
         state=self.snapshot()['unit'];self.assertIn('answers',state);self.assertNotIn('solution',state)
         self.assertFalse(DuelScoreEntry.objects.exists())
         self.assertEqual(self.post({'action':'show_solution'}).status_code,200)
-        self.assertIn('solution',self.snapshot()['unit']);self.assertNotIn('points',self.snapshot()['unit'])
+        self.assertEqual(self.snapshot()['unit']['solution'], 'Stimmt')
+        self.assertNotIn('points', self.snapshot()['unit'])
         key='result';self.assertEqual(self.post({'action':'show_result'},key=key).status_code,200)
         state=self.snapshot()['unit'];self.assertEqual(state['points'],{'a':1,'b':0})
         self.assertEqual(state['round_outcome'],'party_a_wins')
@@ -241,7 +250,7 @@ class QuickQuizDuelTests(QuizFixture):
     def test_existing_worker_process_recovers_due_quiz_after_restart_without_clients(self):
         self.prepare(self.tf)
         started=timezone.now()-timedelta(seconds=70)
-        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=started-timedelta(seconds=1))
+        HubGameStep.objects.filter(pk=self.step.pk).update(intro_ends_at=started-timedelta(seconds=5))
         with patch('django.utils.timezone.now',return_value=started):
             self.assertEqual(self.post({'action':'start'}).status_code,200)
         with worker_environment() as (command,options):

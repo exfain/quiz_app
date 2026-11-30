@@ -9,7 +9,7 @@ from django.urls import reverse
 from games_hub.authoritative_state import _retry_sqlite_locked
 from games_hub.host_permissions import authorize_game_host
 from games_hub.models import HubSession, HubGameStep
-from games_hub.game_intro import start_game_intro
+from games_hub.game_intro import INTRO_QUESTION_LOCK_MESSAGE, intro_blocks_question_start, start_game_intro
 from .commands import ActorContext, CommandRejected, HandlerResult, execute_action
 from .models import (DuelTournament, DuelTournamentSet, DuelTournamentPair, DuelTournamentSeat,
     DuelGameInstance, DuelUnit, ReceiptActorType, ReceiptStatus)
@@ -158,6 +158,8 @@ def _selection(run, selection):
 
 
 def _create_set(run, selection, number):
+    if intro_blocks_question_start(run.step):
+        raise CommandRejected('intro_not_finished', INTRO_QUESTION_LOCK_MESSAGE)
     _selection(run, selection)
     pool = list(run.step.session.get_official_participants().select_for_update().filter(is_active=True,
         left_permanently_at__isnull=True).order_by('pk'))

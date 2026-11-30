@@ -788,7 +788,12 @@ class EstimationManualQuestionPhaseTests(TransactionTestCase):
         self.assertIsNone(snapshot['answering_deadline_at'])
 
     def test_return_to_overview_clears_selection_but_keeps_participant_shell_blank(self):
-        self.prepare()
+        async_to_sync(self.consumer.prepare_estimation_question)(
+            self.question.id, 'HUBPHASE', {**self.action_for(self.question), 'custom_time_limit': 47}
+        )
+        self.assertEqual(
+            current_snapshot('estimation', self.quiz.room_code, 'HUBPHASE')['answer_duration_seconds'], 47
+        )
         decision = async_to_sync(self.consumer.clear_prepared_estimation_question)(
             'HUBPHASE',
             self.action_for(self.question),
@@ -798,6 +803,7 @@ class EstimationManualQuestionPhaseTests(TransactionTestCase):
         self.quiz.refresh_from_db()
         self.assertTrue(decision['accepted'])
         self.assertNotIn('prepared_question_id', snapshot)
+        self.assertNotIn('answer_duration_seconds', snapshot)
         self.assertTrue(snapshot['question_shell_prepared'])
         self.assertIsNone(self.quiz.current_question_id)
         self.assertIsNone(snapshot['question_presented_at'])
