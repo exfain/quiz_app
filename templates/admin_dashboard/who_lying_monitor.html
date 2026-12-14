@@ -179,7 +179,7 @@
                                 data-question-started-at="{% if current_question_started_at %}{{ current_question_started_at|date:'c' }}{% endif %}"
                                 data-server-now="{% if who_timer_server_now %}{{ who_timer_server_now|date:'c' }}{% endif %}"
                             >
-                                <div class="statement-text">{{ quiz.current_question.statement }}</div>
+                                <div class="statement-text" data-host-reveal-prompt>{{ quiz.current_question.statement }}</div>
                                 {% if current_question_people %}
                                 <div class="current-person-banner{% if not question_answering_open %} d-none{% endif %}" id="currentPersonBanner">
                                     <div class="current-person-label">Current name</div>

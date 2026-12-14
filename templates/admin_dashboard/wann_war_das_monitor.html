@@ -63,7 +63,7 @@
                     <div id="tutorialBadge" class="alert alert-info py-2 d-none">Tutorialfrage - keine Wertung</div>
                     <div id="completedBanner" class="alert alert-success py-2 {% if game.status != 'completed' %}d-none{% endif %}">Spiel beendet. Der finale Spielstand ist in der Scorebox sichtbar.</div>
                     <div id="questionPreview" class="current-question-content">
-                        <div id="hostQuestionPrompt">Keine Frage aktiv.</div>
+                        <div id="hostQuestionPrompt" data-host-reveal-prompt>Keine Frage aktiv.</div>
                         <div class="host-date-answer" id="hostQuestionAnswer" hidden></div>
                     </div>
                 </div>
@@ -134,6 +134,8 @@
 
 <script src="{% static 'js/authoritative-game-state.js' %}"></script>
 <script src="{% static 'js/host-game-runtime.js' %}"></script>
+<script src="{% static 'js/question-typewriter.js' %}"></script>
+<script src="{% static 'js/host-question-reveal.js' %}"></script>
 <script>
 const ROOM_CODE = '{{ game.room_code|escapejs }}';
 const HUB_SESSION = '{{ hub_session|escapejs }}';
@@ -227,7 +229,8 @@ function applyState(data) {
     document.getElementById('participantCount').textContent = (data.participants || []).filter(p => p.official).length;
     document.getElementById('tutorialBadge').classList.toggle('d-none', !data.is_tutorial_round);
     document.getElementById('completedBanner').classList.toggle('d-none', game.status !== 'completed');
-    document.getElementById('hostQuestionPrompt').textContent = question?.question_text || 'Keine Frage aktiv.';
+    HostQuestionReveal.syncPrompt(document.getElementById('hostQuestionPrompt'), data,
+        question?.question_text || 'Keine Frage aktiv.');
     const answer = document.getElementById('hostQuestionAnswer');
     answer.textContent = question ? `Antwort: ${question.formatted_correct_answer}` : '';
     answer.hidden = !question;

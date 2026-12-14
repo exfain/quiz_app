@@ -1340,6 +1340,20 @@
     <link rel="stylesheet" href="{% static 'css/host-monitor-layout.css' %}">
     <script src="{% static 'js/host-response-list.js' %}"></script>
     <script src="{% static 'js/host-monitor-layout.js' %}"></script>
+    {% if question_runtime.question_presented_at or host_question_details %}
+        {% if question_runtime.question_presented_at %}
+            <div id="hostRevealTimeline" hidden
+                 data-question_phase="{{ question_runtime.question_phase|default_if_none:'' }}"
+                 data-question_presented_at="{{ question_runtime.question_presented_at }}"
+                 data-server_now="{{ question_runtime.server_now }}"
+                 data-question_reveal_ms_per_character="{{ question_runtime.question_reveal_ms_per_character|default_if_none:'' }}"
+                 data-content_revealed_at="{{ question_runtime.content_revealed_at|default_if_none:'' }}"
+                 data-answering_started_at="{{ question_runtime.answering_started_at|default_if_none:'' }}"
+                 data-answer_reveal_stagger_ms="{{ question_runtime.answer_reveal_stagger_ms|default_if_none:'' }}"></div>
+        {% endif %}
+        <script src="{% static 'js/question-typewriter.js' %}"></script>
+        <script src="{% static 'js/host-question-reveal.js' %}"></script>
+    {% endif %}
     {% if host_played_question_ids %}
         {{ host_played_question_ids|json_script:"hostPlayedQuestionIds" }}
     {% endif %}

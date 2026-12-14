@@ -237,6 +237,11 @@ html.hc [data-host-layout] .host-layout-context .meta-item { color:#fff!importan
 .qa-host-root .host-list-entry .host-list-controls > button {
     min-height:44px; padding:.4rem .75rem; font-size:.85rem; line-height:1.2; white-space:nowrap;
 }
+.qa-host-root :is([data-host-reveal-prompt], [data-host-reveal-option]) { color:#000; }
+.qa-host-root .host-reveal-pending { color:#4b5563; }
+.qa-host-root .current-question-content [data-host-reveal-option] > strong { color:inherit; }
+html.hc .qa-host-root :is([data-host-reveal-prompt], [data-host-reveal-option]) { color:#fff; }
+html.hc .qa-host-root .host-reveal-pending { color:#bfc7d2; }
 .qa-host-root .host-list-question [data-host-question-text-target] { margin:0; font-size:.95rem; font-weight:700; line-height:1.35; }
 .qa-host-root .host-list-answer :is(.question-answers, .question-preview, .answer-preview, .question-answer, .people-preview, .items-preview) {
     display:flex; flex-wrap:wrap; gap:.25rem .65rem; margin:0!important; padding:0; border:0; background:transparent; min-width:0;

@@ -3148,7 +3148,8 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
         self.quiz.save(update_fields=['started_at', 'updated_at'])
         dashboard_settings = DashboardSettings.load()
         dashboard_settings.question_reveal_ms_per_character = 75
-        dashboard_settings.save(update_fields=['question_reveal_ms_per_character'])
+        dashboard_settings.quiz_mc_answer_reveal_stagger_ms = 1000
+        dashboard_settings.save(update_fields=['question_reveal_ms_per_character', 'quiz_mc_answer_reveal_stagger_ms'])
 
         spectator_context = self._browser.new_context()
         install_browser_test_stubs(spectator_context)
@@ -3195,6 +3196,20 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
                 timeout=self.TIMEOUT,
             )
             first_player_text = self.player_page.locator('#questionText').text_content()
+            host_prompt = self.host_page.locator('#activeQuestion [data-host-reveal-prompt]')
+            self.assertEqual(host_prompt.text_content(), question_text)
+            pending = host_prompt.locator('.host-reveal-pending')
+            hidden_suffix = pending.text_content()
+            self.assertTrue(hidden_suffix and question_text.endswith(hidden_suffix))
+            self.assertAlmostEqual(len(question_text) - len(hidden_suffix), len(first_player_text), delta=6)
+            self.assertEqual(host_prompt.evaluate('el => getComputedStyle(el).color'), 'rgb(0, 0, 0)')
+            self.assertEqual(pending.evaluate('el => getComputedStyle(el).color'), 'rgb(75, 85, 99)')
+            host_options = self.host_page.locator('#activeQuestion [data-host-reveal-option]')
+            self.assertEqual(self.host_page.locator('[data-host-reveal-option].host-reveal-pending').count(), 4)
+            if os.environ.get('QUIZ_QA_ROOT'):
+                output = Path(os.environ['QUIZ_QA_ROOT']) / 'host-gallery'
+                output.mkdir(exist_ok=True)
+                self.host_page.locator('#activeQuestion').screenshot(path=str(output / 'quiz-host-fragetext-aufdeckung.png'))
             self.player_page.wait_for_timeout(250)
             second_player_text = self.player_page.locator('#questionText').text_content()
             self.assertGreater(len(second_player_text), len(first_player_text))
@@ -3265,6 +3280,20 @@ class QuickQuizBrowserLiveFlowTests(_BrowserLiveServerTestCase):
                 snapshot['question_presentation_duration_ms'],
                 len(question_text) * 75,
             )
+            self.host_page.wait_for_function("document.querySelector('[data-host-reveal-prompt] .host-reveal-pending')?.textContent === ''",
+                timeout=self.TIMEOUT)
+            self.host_page.click('#revealQuestionContentBtn')
+            self.player_page.wait_for_selector('#answerOptions .quick-quiz-phase-item.is-content-visible', timeout=self.TIMEOUT)
+            self.host_page.wait_for_selector('[data-host-reveal-option]:not(.host-reveal-pending)', timeout=self.TIMEOUT)
+            self.assertEqual(self.player_page.locator('#answerOptions .is-content-visible').count(), 1)
+            self.assertEqual(self.host_page.locator('[data-host-reveal-option].host-reveal-pending').count(), 3)
+            self.assertEqual(host_options.first.evaluate('el => getComputedStyle(el).color'), 'rgb(0, 0, 0)')
+            if os.environ.get('QUIZ_QA_ROOT'):
+                self.host_page.locator('#activeQuestion').screenshot(path=str(output / 'quiz-host-antworten-aufdeckung.png'))
+            self.host_page.reload(wait_until='domcontentloaded')
+            self.assertFalse('host-reveal-pending' in host_options.first.get_attribute('class'))
+            self.host_page.wait_for_function("!document.querySelector('[data-host-reveal-option].host-reveal-pending')", timeout=self.TIMEOUT)
+            self.assertEqual(host_options.count(), 4)
             self._assert_no_browser_errors()
         finally:
             spectator_page.close()

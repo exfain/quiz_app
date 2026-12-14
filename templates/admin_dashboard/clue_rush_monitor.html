@@ -151,7 +151,7 @@
                             <span class="badge bg-secondary" id="questionEndedStatus">Antwortphase beendet</span>
                             {% endif %}
                             <div class="current-question-content">
-                                <div class="question-text">{{ display_question.question_text }}</div>
+                                <div class="question-text" data-host-reveal-prompt>{{ display_question.question_text }}</div>
                                 <p data-host-question-solution><strong>Richtige Lösung:</strong> {{ display_question.answer }}</p>
                                 
                                 <div class="clue-controls mb-3">

@@ -97,15 +97,15 @@
                         {% if quiz.current_question %}
                             <div id="activeQuestion">
                                 <div class="current-question-content">
-                                    <div class="question-text">{{ quiz.current_question.question_text }}</div>
+                                    <div class="question-text" data-host-reveal-prompt>{{ quiz.current_question.question_text }}</div>
                                     <div class="question-answers mt-2">
                                         {% if quiz.current_question.question_type == 'multiple_choice' %}
                                             {% for key, text in quiz.current_question.get_options %}
-                                                <span class="answer-option"><strong>{{ key }}</strong> {{ text }}</span>
+                                                <span class="answer-option" data-host-reveal-option><strong>{{ key }}</strong> {{ text }}</span>
                                             {% endfor %}
                                         {% elif quiz.current_question.question_type == 'true_false' %}
-                                            <span class="answer-option">Stimmt</span>
-                                            <span class="answer-option">Stimmt Nicht</span>
+                                            <span class="answer-option" data-host-reveal-option>Stimmt</span>
+                                            <span class="answer-option" data-host-reveal-option>Stimmt Nicht</span>
                                         {% endif %}
                                     </div>
                                     <p data-host-question-solution class="mt-3 mb-0"><strong>Richtige Lösung:</strong> {{ quiz.current_question.get_display_correct_answer }}</p>
@@ -2303,7 +2303,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (panelTitle) panelTitle.textContent = 'Aktuelle Frage';
             const hostDetails = this.hostQuestionDetails[question.id];
             const answerMarkup = (hostDetails?.options || question.options || []).map(option => `
-                <span class="answer-option"><strong>${this.escapeHtml(option.key || '')}</strong> ${this.escapeHtml(option.text || '')}</span>
+                <span class="answer-option" data-host-reveal-option><strong>${this.escapeHtml(option.key || '')}</strong> ${this.escapeHtml(option.text || '')}</span>
             `).join('');
             const solutionMarkup = hostDetails ? `
                 <p data-host-question-solution class="mt-3 mb-0"><strong>Richtige Lösung:</strong> ${this.escapeHtml(hostDetails.solution)}</p>
@@ -2326,7 +2326,7 @@ document.addEventListener('DOMContentLoaded', function() {
             body.innerHTML = `
                 <div id="activeQuestion">
                     <div class="current-question-content">
-                        <div class="question-text">${questionText}</div>
+                        <div class="question-text" data-host-reveal-prompt>${questionText}</div>
                         <div class="question-meta mt-2">
                             <span class="badge bg-secondary">${questionType}</span>
                             <span class="badge bg-primary">${points} P.</span>
@@ -2336,6 +2336,10 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
                 </div>
             `;
+            window.HostQuestionReveal?.sync(body, {
+                ...state, ...question, question_phase: this.questionPhase,
+                receivedAt: this.presentationServerReceivedAt,
+            });
             actionsBody.innerHTML = `
                 <div class="question-actions">
                     ${phaseAction}
@@ -2690,6 +2694,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         showQuestionReviewState() {
+            window.HostQuestionReveal?.sync(document.getElementById('activeQuestion'), {});
             if (this.questionTimer) {
                 clearInterval(this.questionTimer);
                 this.questionTimer = null;
